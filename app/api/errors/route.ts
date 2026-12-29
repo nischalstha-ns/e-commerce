@@ -1,22 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-
+import { rateLimit, clientIp, readCappedJson } from '@/lib/security/rateLimit';
 export async function POST(request: NextRequest) {
-  try {
-    const body = await request.json();
-    
-    const forwarded = request.headers.get('x-forwarded-for');
-    const ip = (forwarded ? forwarded.split(',')[0].trim() : null)
-      || request.headers.get('x-real-ip')
-      || 'unknown';
-
-    console.error('Error Tracked:', {
-      timestamp: new Date().toISOString(),
-      ...body,
-      ip,
-    });
-
-    return NextResponse.json({ success: true });
-  } catch (error) {
-    return NextResponse.json({ error: 'Failed to log error' }, { status: 500 });
-  }
+  if (!rateLimit(`errors:${clientIp(request.headers)}`, 30)) return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
+  const body = await readCappedJson(request);
+  if (!body || typeof body !== 'object') return NextResponse.json({ error: 'Invalid body' }, { status: 400 });
+  console.error('Error Tracked:', { timestamp: new Date().toISOString(),
+    message: String((body as any).message || '').slice(0, 500),
+    path: String((body as any).path || '').slice(0, 200), ip: clientIp(request.headers) });
+  return NextResponse.json({ success: true });
 }

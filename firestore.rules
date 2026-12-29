@@ -53,8 +53,9 @@ service cloud.firestore {
     match /orders/{orderId} {
       // Owner can read their own orders
       allow read: if request.auth != null && resource.data.userId == request.auth.uid;
-      // Authenticated users can create orders for themselves
-      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
+      // Orders are created server-side only (/api/orders, Admin SDK) so
+      // price/status can never be set by the client.
+      allow create: if false;
       // Admin and shop can read/update all orders
       allow read, update: if request.auth != null &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&

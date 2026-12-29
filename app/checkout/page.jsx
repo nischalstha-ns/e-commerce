@@ -59,18 +59,14 @@ export default function CheckoutPage() {
             }));
 
             if (formData.paymentMethod === "stripe") {
+                const token = await user.getIdToken().catch(() => null);
                 const response = await fetch("/api/checkout", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
                     body: JSON.stringify({
                         items: orderItems,
                         customerEmail: formData.email || user.email,
-                        metadata: {
-                            userId: user.uid,
-                            customerName: formData.name,
-                            customerPhone: formData.phone,
-                            deliveryAddress: formData.address,
-                        },
+                        customerInfo: { name: formData.name, phone: formData.phone, address: formData.address },
                     }),
                 });
                 const data = await response.json();

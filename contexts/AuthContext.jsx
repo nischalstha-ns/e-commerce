@@ -30,6 +30,16 @@ export function AuthProvider({ children }) {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       try {
         setUser(firebaseUser);
+        // Sync httpOnly session cookie so middleware sees the login
+        // (previously nothing set it and protected pages bounced to /login).
+        try {
+          if (firebaseUser) {
+            const token = await firebaseUser.getIdToken();
+            await fetch('/api/auth/session', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+          } else {
+            await fetch('/api/auth/session', { method: 'DELETE' });
+          }
+        } catch {}
         
         if (firebaseUser && db) {
           try {
@@ -76,6 +86,7 @@ export function AuthProvider({ children }) {
 
   const signOut = async () => {
     try {
+      await fetch('/api/auth/session', { method: 'DELETE' }).catch(() => {});
       await firebaseSignOut(auth);
     } catch (error) {
       throw error;

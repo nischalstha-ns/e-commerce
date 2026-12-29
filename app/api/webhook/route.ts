@@ -37,13 +37,27 @@ export async function POST(request: NextRequest) {
         const { userId, orderId } = session.metadata || {};
 
         if (orderId) {
-          await db.collection("orders").doc(orderId).update({
-            paymentStatus: "paid",
-            paymentIntentId: session.payment_intent,
-            stripeSessionId: session.id,
-            status: "accepted",
-            updatedAt: now,
-          });
+          // Verify ownership + amount before marking paid (metadata is
+          // server-set at checkout, but never trust it blindly).
+          const orderRef = db.collection("orders").doc(orderId);
+          const orderSnap = await orderRef.get();
+          const order = orderSnap.exists ? orderSnap.data() : null;
+          const expected = Number(session.metadata?.expectedAmount);
+          const amountOk = Number.isFinite(expected) && expected > 0
+            ? session.amount_total === expected
+            : Math.round(Number(order?.total || 0) * 100) === session.amount_total;
+          const ownerOk = !order?.userId || !userId || order.userId === userId;
+          if (order && session.payment_status === "paid" && amountOk && ownerOk) {
+            await orderRef.update({
+              paymentStatus: "paid",
+              paymentIntentId: session.payment_intent,
+              stripeSessionId: session.id,
+              status: "accepted",
+              updatedAt: now,
+            });
+          } else {
+            console.error("Webhook: order/amount verification failed", { orderId });
+          }
         } else {
           // No order was created before checkout (e.g. direct Stripe flow):
           // record the purchase so it isn't lost.
@@ -86,7 +100,9 @@ export async function POST(request: NextRequest) {
         const paymentIntent = event.data.object as any;
         const orderId = paymentIntent.metadata?.orderId;
         if (orderId) {
-          await db.collection("orders").doc(orderId).update({
+          const ref = db.collection("orders").doc(orderId);
+          const snap = await ref.get();
+          if (snap.exists && snap.data()?.paymentStatus !== "paid") await ref.update({
             paymentStatus: "failed",
             updatedAt: now,
           });
