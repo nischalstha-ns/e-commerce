@@ -4,7 +4,11 @@ import { getAdminDb, verifyRequestToken } from "@/lib/saas/firebase-admin";
 import { priceItems, normalizeNepalPhone, round2 } from "@/lib/saas/pricing";
 import { getShopSettings, computeDeliveryFee } from "@/lib/shop/settings";
 import { validateCoupon, normalizeCouponCode } from "@/lib/shop/coupons";
-import { rateLimit, clientIp, readCappedJson } from "@/lib/security/rateLimit";
+import { clientIp, rateLimitAsync, readCappedJson } from "@/lib/security/rateLimit";
+import {
+  createReservation, deriveIdempotencyKey, releaseReservation,
+  sanitizeIdempotencyKey,
+} from "@/lib/commerce";
 
 // Stripe card checkout. Guest or signed-in: a pending order is always
 // created server-side and bound to the session; the webhook verifies
@@ -12,7 +16,7 @@ import { rateLimit, clientIp, readCappedJson } from "@/lib/security/rateLimit";
 // Client `metadata` is IGNORED entirely (orderId spoofing fix, kept).
 export async function POST(request: NextRequest) {
   try {
-    if (!rateLimit(`checkout:${clientIp(request.headers)}`, 10))
+    if (!(await rateLimitAsync(`checkout:${clientIp(request.headers)}`, 10)))
       return NextResponse.json({ error: "Too many requests" }, { status: 429 });
     const body: any = await readCappedJson(request, 32768);
     if (!body || typeof body !== "object")
@@ -31,6 +35,32 @@ export async function POST(request: NextRequest) {
     if (!settings.enabledPaymentMethods.includes("stripe"))
       return NextResponse.json({ error: "Card payment is not available" }, { status: 400 });
 
+    // Idempotency: a retried submit returns the original Stripe session
+    // instead of creating a second order/charge.
+    const clientKey = sanitizeIdempotencyKey(
+      request.headers.get("idempotency-key") || body.idempotencyKey);
+    const idempotencyKey = clientKey
+      ? deriveIdempotencyKey({ scope: "checkout", actor: uid || customerEmail, clientKey })
+      : null;
+    if (idempotencyKey) {
+      const existing = await db.collection("orders")
+        .where("idempotencyKey", "==", idempotencyKey).limit(1).get()
+        .catch(() => null);
+      if (existing && !existing.empty) {
+        const doc = existing.docs[0];
+        const data = doc.data();
+        if (data.checkoutUrl && data.status === "pending")
+          return NextResponse.json({
+            url: data.checkoutUrl, duplicate: true,
+            orderId: doc.id, id: doc.id, total: data.total,
+            paymentMethod: "stripe",
+          });
+        return NextResponse.json(
+          { error: "This checkout was already submitted", orderId: doc.id },
+          { status: 409 });
+      }
+    }
+
     const { pricedItems, subtotal } = await priceItems(db, items); // incl. stock check
     let discount = 0;
     const couponCode = normalizeCouponCode(body.couponCode || body.coupon);
@@ -44,6 +74,13 @@ export async function POST(request: NextRequest) {
     const total = round2(subtotal - discount + deliveryFee);
 
     const now = new Date().toISOString();
+    const reservation = createReservation({
+      id: `res_${idempotencyKey || customerEmail}_${Date.now()}`,
+      lines: pricedItems.map((i: any) => ({
+        productId: i.productId, variantId: i.variantId, quantity: i.quantity,
+      })),
+      now,
+    });
     const ref = await db.collection("orders").add({
       userId: uid || null, guest: !uid, items: pricedItems,
       subtotal, discount, deliveryFee,
@@ -60,6 +97,13 @@ export async function POST(request: NextRequest) {
       },
       customerEmail, customerPhone: phone || "",
       paymentMethod: "stripe", paymentStatus: "pending", status: "pending",
+      statusHistory: [{ from: null, to: "pending", at: now, actor: uid || "guest" }],
+      // Stock is held (not decremented) until the webhook verifies payment;
+      // the reservation expires after 30 min and the staff sweep in
+      // GET /api/orders cancels abandoned checkouts.
+      stockReservation: { ...reservation, orderId: null },
+      reservationExpiresAt: reservation.expiresAt,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
       stockDecremented: false,
       timestampCreate: now, updatedAt: now,
     });
@@ -80,9 +124,15 @@ export async function POST(request: NextRequest) {
         itemCount: String(pricedItems.length),
       });
     } catch (e) {
-      await ref.update({ status: "cancelled", paymentStatus: "failed", updatedAt: new Date().toISOString() }).catch(() => {});
+      await ref.update({
+        status: "cancelled", paymentStatus: "failed",
+        stockReservation: releaseReservation(reservation, "checkout session failed"),
+        updatedAt: new Date().toISOString(),
+      }).catch(() => {});
       throw e;
     }
+    // Remember the session URL so an idempotent retry can return it.
+    await ref.update({ checkoutUrl: url }).catch(() => {});
     return NextResponse.json({
       url, orderId: ref.id, id: ref.id,
       subtotal, discount, deliveryFee, total, paymentMethod: "stripe",

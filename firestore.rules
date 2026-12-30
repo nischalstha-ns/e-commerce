@@ -1,34 +1,73 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Granular RBAC (Phase 2), mirroring lib/auth/permissions.ts.
+    // Role source: custom claim `role` first, else users/{uid}.role doc.
+    // Legacy roles: "admin" = super_admin, "shop" = shop_admin.
+    // Default deny at the bottom is preserved; public catalogue read and
+    // server-only guest order creation are unchanged.
     function signedIn() { return request.auth != null; }
+    function claimRole() {
+      return signedIn() && "role" in request.auth.token
+        ? request.auth.token.role : null;
+    }
+    function hasUserDoc() {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
     function userDoc() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
-    function hasUserDoc() {
-      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    function docRole() {
+      return hasUserDoc() && "role" in userDoc() ? userDoc().role : null;
     }
-    function isAdmin() {
-      return signedIn() && hasUserDoc() && userDoc().role in ["admin", "super_admin"];
+    function role() {
+      return claimRole() != null ? claimRole() : docRole();
     }
-    function isShop() {
-      return signedIn() && hasUserDoc() && userDoc().role == "shop";
+    function hasRole(roles) { return signedIn() && role() in roles; }
+
+    function isSuperAdmin() { return hasRole(["super_admin", "admin"]); }
+    function isShopAdmin() { return hasRole(["super_admin", "admin", "shop_admin", "shop"]); }
+    function isManager() {
+      return hasRole(["super_admin", "admin", "shop_admin", "shop", "manager"]);
     }
-    function isAdminOrShop() { return isAdmin() || isShop(); }
+    function isInventoryStaff() {
+      return hasRole(["super_admin", "admin", "shop_admin", "shop", "manager", "inventory_staff"]);
+    }
+    function isOrderStaff() {
+      return hasRole(["super_admin", "admin", "shop_admin", "shop", "manager", "order_staff"]);
+    }
+    function isFinanceStaff() {
+      return hasRole(["super_admin", "admin", "shop_admin", "shop", "finance_staff"]);
+    }
+    function isStaff() {
+      return hasRole(["super_admin", "admin", "shop_admin", "shop", "manager",
+                      "inventory_staff", "order_staff", "finance_staff"]);
+    }
+    // Back-compatible names used below.
+    function isAdmin() { return isSuperAdmin(); }
+    function isAdminOrShop() { return isShopAdmin(); }
 
     // Users: owners manage their own profile but NEVER their role
-    // (role is assigned server-side only, else self-escalation to admin).
+    // (role is assigned server-side / by super_admin only, else
+    // self-escalation). Staff with users:read can read profiles;
+    // shop_admin can update profiles but not assign roles.
     match /users/{userId} {
       allow read: if signedIn() && request.auth.uid == userId;
+      allow read: if hasRole(["super_admin", "admin", "shop_admin", "shop", "manager", "order_staff"]);
       allow create: if signedIn() && request.auth.uid == userId
         && (!("role" in request.resource.data) || request.resource.data.role == "customer");
       allow update: if signedIn() && request.auth.uid == userId
         && request.resource.data.role == resource.data.role;
-      allow read, write: if isAdmin();
+      // Shop admin profile edits, role field frozen.
+      allow update: if isShopAdmin() && !isSuperAdmin()
+        && request.resource.data.role == resource.data.role;
+      // Full write incl. role assignment: super_admin only.
+      allow create, update, delete: if isSuperAdmin();
     }
     match /users/{userId}/notifications/{notifId} {
       allow read, write: if signedIn() && request.auth.uid == userId;
-      allow write: if isAdmin();
+      allow write: if isStaff();
     }
     match /users/{userId}/wishlist/{wishlistId} {
       allow read, write: if signedIn() && request.auth.uid == userId;
@@ -37,107 +76,209 @@ service cloud.firestore {
       allow read, write: if signedIn() && request.auth.uid == userId;
     }
 
-    // Catalogue: public read, admin/shop write.
+    // Catalogue: public read. Writes split by permission:
+    // inventory staff create/update products, delete needs manager+.
     match /products/{productId} {
       allow read: if true;
-      allow write: if isAdminOrShop();
+      allow create, update: if isInventoryStaff();
+      allow delete: if isManager();
     }
     match /categories/{categoryId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow create, update: if isManager();
+      allow delete: if isShopAdmin();
     }
     match /brands/{brandId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow create, update: if isManager();
+      allow delete: if isShopAdmin();
     }
     match /collections/{collectionId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow create, update: if isManager();
+      allow delete: if isShopAdmin();
     }
     match /homepage/{docId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if isManager();
     }
 
     // Shop settings (settings/shop: delivery fee, QR images, payment
-    // methods): public read so checkout can show them, admin write.
-    // Never store secrets in this collection.
+    // methods): public read so checkout can show them; settings:update is
+    // shop_admin/super_admin only. Never store secrets in this collection.
     match /settings/{settingId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if isShopAdmin();
     }
     match /shop/{docId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if isShopAdmin();
     }
 
-    // Coupons: public read (storefront offers / preview), admin write.
+    // Coupons: public read (storefront offers / preview), manager+ write.
     // Discount is always re-validated server-side at order time.
     match /coupons/{couponId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow create, update: if isManager();
+      allow delete: if isShopAdmin();
     }
 
     // Reviews: public read; creation goes through POST /api/reviews
-    // (rate-limited, starts pending) and moderation is admin-only.
+    // (rate-limited, starts pending); moderation is order_staff+.
     match /reviews/{reviewId} {
       allow read: if true;
-      allow create, update, delete: if isAdmin();
+      allow create, update: if isOrderStaff();
+      allow delete: if isManager();
     }
 
     // Returns: created server-side via POST /api/returns (order id +
     // phone verified). NOT public-read: requests contain customer
-    // phone/name. Admin/shop read and update status.
+    // phone/name. Order staff read and update status.
     match /returns/{returnId} {
       allow create: if false;
-      allow read, update: if isAdminOrShop();
-      allow delete: if isAdmin();
+      allow read, update: if isOrderStaff();
+      allow delete: if isShopAdmin();
     }
 
     // Orders: created server-side only (/api/orders, /api/checkout via
     // Admin SDK) so price/status/payment can never be set by a client.
     // Guests track via POST /api/orders/track (order id + phone).
+    // Finance staff may read (reconciliation) but never update fulfilment.
     match /orders/{orderId} {
-      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow read: if signedIn() && "userId" in resource.data
+        && resource.data.userId == request.auth.uid;
       allow create: if false;
-      allow read, update: if isAdminOrShop();
-      allow delete: if isAdmin();
+      allow read: if isOrderStaff() || isFinanceStaff();
+      allow update: if isOrderStaff();
+      allow delete: if isShopAdmin();
     }
 
     match /newsletter/{docId} {
       allow create: if true;
-      allow read, update, delete: if isAdmin();
+      allow read, update, delete: if isManager();
     }
 
-    // Tenants (SaaS)
+    // Tenants (SaaS): super_admin manages; tenant members read their own.
     match /tenants/{tenantId} {
-      allow read: if signedIn() && hasUserDoc() &&
-        (userDoc().tenantId == tenantId || userDoc().role == "super_admin");
-      allow write: if isAdmin();
+      allow read: if isSuperAdmin() ||
+        (signedIn() && hasUserDoc() && "tenantId" in userDoc()
+          && userDoc().tenantId == tenantId);
+      allow write: if isSuperAdmin();
     }
 
-    // POS sales — admin/shop only
+    // POS sales: order staff record, finance staff read for reconciliation.
     match /sales/{saleId} {
-      allow read, write: if isAdminOrShop();
+      allow read: if isOrderStaff() || isFinanceStaff();
+      allow create, update: if isOrderStaff();
+      allow delete: if isShopAdmin();
     }
 
     // Shops — admin manages all; shop owners manage their own.
     // Public read: legacy shop profile (delivery settings fallback).
     match /shops/{shopId} {
       allow read: if true;
-      allow write: if isAdmin() ||
-        (signedIn() && hasUserDoc() && userDoc().shopId == shopId) ||
+      allow write: if isShopAdmin() ||
+        (signedIn() && hasUserDoc() && "shopId" in userDoc()
+          && userDoc().shopId == shopId) ||
         (signedIn() && request.auth.uid == shopId);
     }
 
     match /media/{mediaId} {
       allow read: if true;
-      allow write: if isAdminOrShop();
+      allow create, update: if isInventoryStaff();
+      allow delete: if isManager();
     }
 
     match /pages/{pageId} {
-      allow read: if resource.data.status == "published" || isAdminOrShop();
-      allow write: if isAdminOrShop();
+      allow read: if resource.data.status == "published" || isManager();
+      allow write: if isManager();
+    }
+
+    // --- Phase 3 commerce collections -------------------------------------
+
+    // Stock movements: append-only audit ledger. Inventory/finance/manager
+    // read; inventory staff append; nobody edits or deletes history.
+    match /stockMovements/{movementId} {
+      allow read: if isInventoryStaff() || isFinanceStaff();
+      allow create: if isInventoryStaff();
+      allow update, delete: if false;
+    }
+
+    // Stock reservations: staff visibility; lifecycle is server-managed.
+    match /stockReservations/{reservationId} {
+      allow read: if isInventoryStaff() || isOrderStaff();
+      allow create, update: if isInventoryStaff();
+      allow delete: if false;
+    }
+
+    // Payment ledger: finance read-only for clients; entries are written
+    // server-side only (webhook / verified payment), never edited.
+    match /paymentLedger/{entryId} {
+      allow read: if isFinanceStaff();
+      allow create, update, delete: if false;
+    }
+
+    // Invoices: finance/order staff + the owning customer; server-written.
+    match /invoices/{invoiceId} {
+      allow read: if isFinanceStaff() || isOrderStaff() ||
+        (signedIn() && "userId" in resource.data
+          && resource.data.userId == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // Suppliers & purchases: inventory manages, finance reads.
+    match /suppliers/{supplierId} {
+      allow read: if isInventoryStaff() || isFinanceStaff();
+      allow create, update: if isInventoryStaff();
+      allow delete: if isShopAdmin();
+    }
+    match /purchaseOrders/{purchaseId} {
+      allow read: if isInventoryStaff() || isFinanceStaff();
+      allow create, update: if isInventoryStaff();
+      allow delete: if isShopAdmin();
+    }
+
+    // Finance records (expenses, payouts): finance staff + shop/super admin.
+    match /expenses/{expenseId} {
+      allow read, create, update: if isFinanceStaff();
+      allow delete: if isShopAdmin();
+    }
+    match /finance/{docId} {
+      allow read, create, update: if isFinanceStaff();
+      allow delete: if isShopAdmin();
+    }
+    // Admin Finance UI collections (same finance permission boundary).
+    match /financeExpenses/{expenseId} {
+      allow read, create, update: if isFinanceStaff();
+      allow delete: if isShopAdmin();
+    }
+    match /cashbook/{entryId} {
+      allow read, create, update: if isFinanceStaff();
+      allow delete: if isShopAdmin();
+    }
+    // CMS themes: public read of theme definitions (colours only, no
+    // secrets), manager+ write. Active theme lives in settings/theme.
+    match /themes/{themeId} {
+      allow read: if true;
+      allow write: if isManager();
+    }
+
+    // Audit log: shop/super admin read, server-written only.
+    match /auditLogs/{logId} {
+      allow read: if isShopAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Server-only internals: webhook replay claims, idempotency records,
+    // distributed rate-limit buckets. No client access at all.
+    match /webhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+    match /idempotencyKeys/{keyId} {
+      allow read, write: if false;
+    }
+    match /rateLimits/{bucketId} {
+      allow read, write: if false;
     }
 
     // Deny all other access

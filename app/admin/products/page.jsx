@@ -67,7 +67,7 @@ export default function ProductsPage() {
   // 100, which hid products 101+ from admin. Search/pagination are client-side
   // over the full catalogue.
   const [products, setProducts] = useState(null);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(searchParams.get("search") || "");
   const [statusFilter, setStatusFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [stockFilter, setStockFilter] = useState(searchParams.get("stock") || "all");

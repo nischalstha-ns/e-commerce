@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  collection, onSnapshot, addDoc, deleteDoc, doc, serverTimestamp,
+  collection, onSnapshot, addDoc, deleteDoc, doc, serverTimestamp, updateDoc,
 } from "firebase/firestore";
 import { Image as ImageIcon, Upload, Copy, Trash2, Search, Link2 } from "lucide-react";
 import toast from "react-hot-toast";
@@ -10,6 +10,7 @@ import { db } from "@/lib/firestore/firebase";
 import { uploadAdminImage } from "@/lib/firestore/products/write";
 import LoadingSpinner from "@/app/components/LoadingSpinner";
 import { inputCls, fmtDate } from "../products/components/shared";
+import { parseTags, collectTags, filterMedia } from "@/lib/admin/media";
 
 /**
  * Media library: uploads go to Cloudinary (via /api/upload) and are indexed
@@ -25,6 +26,8 @@ export default function MediaPage() {
   const [tab, setTab] = useState("library");
   const [urlInput, setUrlInput] = useState("");
   const [uploading, setUploading] = useState("");
+  const [activeTag, setActiveTag] = useState("");
+  const [tagDrafts, setTagDrafts] = useState({});
   const fileRef = useRef(null);
 
   useEffect(() => {
@@ -56,14 +59,21 @@ export default function MediaPage() {
     };
   }, []);
 
+  const allTags = useMemo(() => collectTags(media || []), [media]);
   const items = useMemo(() => {
     const list = tab === "library" ? media || [] : productImages;
-    if (!search.trim()) return list;
-    const term = search.trim().toLowerCase();
-    return list.filter((m) =>
-      [m.name, m.sku, m.url].filter(Boolean).some((v) => String(v).toLowerCase().includes(term))
-    );
-  }, [media, productImages, tab, search]);
+    return filterMedia(list, search, tab === "library" ? activeTag : "");
+  }, [media, productImages, tab, search, activeTag]);
+
+  const saveTags = async (m) => {
+    const tags = parseTags(tagDrafts[m.id] ?? (m.tags || []).join(", "));
+    try {
+      await updateDoc(doc(db, "media", m.id), { tags, updatedAt: serverTimestamp() });
+      toast.success(tags.length ? `Tags saved: ${tags.join(", ")}` : "Tags cleared");
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
 
   const uploadFiles = async (files) => {
     const imgs = [...files].filter((f) => f.type.startsWith("image/"));
@@ -134,7 +144,7 @@ export default function MediaPage() {
         </div>
         <div className="relative flex-1 min-w-52">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-          <input className={`${inputCls} !pl-10 bg-white dark:bg-gray-800`} placeholder="Search media…"
+          <input className={`${inputCls} !pl-10 bg-white dark:bg-gray-800`} placeholder="Search media… (#tag filters by tag)"
             value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
       </div>
@@ -149,6 +159,22 @@ export default function MediaPage() {
           </button>
         ))}
       </div>
+
+      {tab === "library" && allTags.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 items-center">
+          <span className="text-sm text-gray-500">Tags:</span>
+          <button onClick={() => setActiveTag("")}
+            className={`px-2.5 py-1 rounded-full text-xs font-medium border ${!activeTag ? "bg-blue-600 text-white border-blue-600" : "bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600"}`}>
+            All
+          </button>
+          {allTags.map(({ tag, count }) => (
+            <button key={tag} onClick={() => setActiveTag(activeTag === tag ? "" : tag)}
+              className={`px-2.5 py-1 rounded-full text-xs font-medium border ${activeTag === tag ? "bg-blue-600 text-white border-blue-600" : "bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600"}`}>
+              #{tag} ({count})
+            </button>
+          ))}
+        </div>
+      )}
 
       {items.length === 0 ? (
         <div className="text-center py-16 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
@@ -166,6 +192,32 @@ export default function MediaPage() {
                   {m.sku ? `SKU ${m.sku}` : m.size ? `${Math.round(m.size / 1024)} KB` : m.source || ""}
                   {m.timestampCreate ? ` · ${fmtDate(m.timestampCreate).split(",")[0]}` : ""}
                 </p>
+                {tab === "library" && m.id && (
+                  <div className="flex gap-1.5 mt-2">
+                    <input
+                      aria-label={`Tags for ${m.name || "image"}`}
+                      className="flex-1 min-w-0 px-2 py-1.5 text-xs bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-900 dark:text-white"
+                      placeholder="tags, comma, separated"
+                      value={tagDrafts[m.id] ?? (m.tags || []).join(", ")}
+                      onChange={(e) => setTagDrafts((d) => ({ ...d, [m.id]: e.target.value }))}
+                      onKeyDown={(e) => e.key === "Enter" && saveTags(m)}
+                    />
+                    <button onClick={() => saveTags(m)}
+                      className="shrink-0 px-2 py-1.5 bg-gray-100 dark:bg-gray-700 rounded-lg text-xs font-medium">
+                      Save tags
+                    </button>
+                  </div>
+                )}
+                {(m.tags || []).length > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-1.5">
+                    {m.tags.map((t) => (
+                      <button key={t} onClick={() => { setTab("library"); setActiveTag(t); }}
+                        className="px-1.5 py-0.5 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded text-xs">
+                        #{t}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="flex gap-2 mt-2">
                   <button
                     className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 bg-gray-100 dark:bg-gray-700 rounded-lg text-sm font-medium"

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Users, Search, Phone, MessageCircle, ChevronDown, ChevronRight, Download } from "lucide-react";
 import AdminOnly from "../components/AdminOnly";
 import UserManagement from "./components/UserManagement";
@@ -16,6 +16,11 @@ import { fmtRs, fmtDate, toDate, telLink, waLink, downloadText, toCsv, inputCls,
 export default function CustomersPage() {
   const { data: orders = [], isLoading } = useOrders();
   const [search, setSearch] = useState("");
+  // Deep link from admin global search: /admin/...?search=term
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("search");
+    if (q) setSearch(q);
+  }, []);
   const [sort, setSort] = useState("spent");
   const [openKey, setOpenKey] = useState(null);
 

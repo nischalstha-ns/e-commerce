@@ -6,6 +6,9 @@ import { Card, CardBody, CardHeader, Button, Switch, Input, Select, SelectItem, 
 import { Palette, Monitor, Sun, Moon, Eye, Save, Download, RotateCcw, Wand2 } from "lucide-react";
 import { useTheme } from "@/contexts/ThemeContext";
 import toast from "react-hot-toast";
+import { doc, setDoc, serverTimestamp } from "firebase/firestore";
+import { db } from "@/lib/firestore/firebase";
+import { normalizeTheme } from "@/lib/cms/appearance";
 
 export default function ThemeManagement() {
   const { theme, toggleTheme, setLightTheme, setDarkTheme } = useTheme();
@@ -76,9 +79,28 @@ export default function ThemeManagement() {
     toast.success(`Applied ${preset.name} preset`);
   };
 
-  const saveTheme = () => {
+  const saveTheme = async () => {
     localStorage.setItem('custom-theme', JSON.stringify(customTheme));
-    toast.success('Theme saved successfully!');
+    if (!db) {
+      toast.success('Theme saved on this device (Firestore not configured)');
+      return;
+    }
+    try {
+      const active = normalizeTheme({
+        name: 'Custom theme',
+        colors: customTheme.colors,
+        fontFamily: customTheme.typography.fontFamily,
+        borderRadius: Number(customTheme.effects.borderRadius) || 8,
+      });
+      await setDoc(doc(db, 'settings', 'theme'),
+        { active, activeThemeId: null, updatedAt: serverTimestamp() }, { merge: true });
+      await setDoc(doc(db, 'settings', 'shop'),
+        { primaryColor: active.colors.primary, accentColor: active.colors.accent, updatedAt: serverTimestamp() },
+        { merge: true }).catch(() => {});
+      toast.success('Theme saved to Firestore (settings/theme)');
+    } catch (err) {
+      toast.error(`Saved on this device only: ${err.message}`);
+    }
   };
 
   return (

@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { constructWebhookEvent } from "@/lib/saas/stripe-real";
 import { getAdminDb } from "@/lib/saas/firebase-admin";
 import { decrementStockForOrder } from "@/lib/saas/pricing";
+import {
+  buildLedgerEntry, canTransition, consumeReservation, decideWebhookEvent,
+  deriveIdempotencyKey, isValidWebhookEventId, saleMovements, transitionOrder,
+  verifyPaymentAgainstOrder,
+} from "@/lib/commerce";
 
 export async function POST(request: NextRequest) {
   const payload = await request.text();
@@ -31,6 +36,31 @@ export async function POST(request: NextRequest) {
 
   const now = new Date().toISOString();
 
+  // Replay guard: claim the event id first. A redelivery of a processed
+  // event is acked without reprocessing; a failed/stale claim is retried.
+  const eventId = isValidWebhookEventId(event.id) ? String(event.id) : null;
+  const claimRef = eventId ? db.collection("webhookEvents").doc(eventId) : null;
+  if (claimRef) {
+    try {
+      await claimRef.create({
+        eventId, type: event.type, status: "processing",
+        claimedAt: now, attempts: 1,
+      });
+    } catch {
+      const existing = await claimRef.get().then((snap: any) =>
+        snap.exists ? snap.data() : null).catch(() => null);
+      const decision = decideWebhookEvent(existing);
+      if (decision.action === "duplicate")
+        return NextResponse.json({ received: true, duplicate: true });
+      if (decision.action === "in_progress")
+        return NextResponse.json({ error: "Event already processing" }, { status: 409 });
+      await claimRef.update({
+        status: "processing", claimedAt: now,
+        attempts: Number(existing?.attempts || 0) + 1,
+      }).catch(() => {});
+    }
+  }
+
   try {
     switch (event.type) {
       case "checkout.session.completed": {
@@ -44,22 +74,64 @@ export async function POST(request: NextRequest) {
           const orderSnap = await orderRef.get();
           const order = orderSnap.exists ? orderSnap.data() : null;
           const expected = Number(session.metadata?.expectedAmount);
-          const amountOk = Number.isFinite(expected) && expected > 0
-            ? session.amount_total === expected
-            : Math.round(Number(order?.total || 0) * 100) === session.amount_total;
-          const ownerOk = !order?.userId || !userId || order.userId === userId;
-          if (order && session.payment_status === "paid" && amountOk && ownerOk) {
+          const verification = verifyPaymentAgainstOrder({
+            order: order ?? null,
+            amountMinor: Number(session.amount_total),
+            expectedAmountMinor: Number.isFinite(expected) && expected > 0 ? expected : null,
+            providerUserId: userId || null,
+            currency: session.currency || null,
+          });
+          if (order && session.payment_status === "paid" && verification.ok) {
             const alreadyPaid = order.paymentStatus === "paid";
+            // Never resurrect a cancelled/refunded order: record the
+            // payment and flag it for staff instead.
+            const canAccept = canTransition(order.status, "accepted");
+            const transitioned = canAccept
+              ? transitionOrder(order, "accepted", { actor: "webhook:stripe", now })
+              : order;
             await orderRef.update({
               paymentStatus: "paid",
               paymentIntentId: session.payment_intent,
               stripeSessionId: session.id,
-              status: "accepted",
+              status: transitioned.status,
+              statusHistory: transitioned.statusHistory || order.statusHistory || [],
+              ...(order.stockReservation?.status === "active"
+                ? { stockReservation: consumeReservation(order.stockReservation, now) }
+                : {}),
+              ...(canAccept ? {} : { needsReview: "paid after order left pending/accepted" }),
               updatedAt: now,
             });
+            // Append-only payment ledger, keyed by provider reference so a
+            // replayed webhook can never double-post.
+            const ledgerEntry = buildLedgerEntry({
+              type: "payment",
+              orderId,
+              amount: Number(session.amount_total) / 100,
+              currency: session.currency || order.currency || "NPR",
+              method: "stripe",
+              providerRef: String(session.payment_intent || session.id),
+              actor: "webhook:stripe",
+              idempotencyKey: deriveIdempotencyKey({
+                scope: "ledger",
+                fallbackParts: ["stripe", session.payment_intent || session.id, orderId],
+              }),
+              now,
+            });
+            await db.collection("paymentLedger").doc(ledgerEntry.idempotencyKey)
+              .create(ledgerEntry).catch(() => {}); // exists = already posted
             // Stock was only checked (not held) at checkout; decrement
             // once now that payment is verified. Idempotent on retries.
-            await decrementStockForOrder(db, orderRef, order);
+            const decremented = await decrementStockForOrder(db, orderRef, order);
+            if (decremented && !alreadyPaid && !order.stockDecremented) {
+              try {
+                const batch = db.batch();
+                for (const movement of saleMovements(orderId, order.items || [], "webhook:stripe", now))
+                  batch.set(db.collection("stockMovements").doc(), movement);
+                await batch.commit();
+              } catch (e: any) {
+                console.error("stockMovements write failed for order", orderId, e?.message || e);
+              }
+            }
             if (!alreadyPaid && order.couponCode && !order.couponCounted) {
               const couponRef = db.collection("coupons").doc(String(order.couponCode).toUpperCase());
               const couponSnap = await couponRef.get();
@@ -72,7 +144,8 @@ export async function POST(request: NextRequest) {
               }
             }
           } else {
-            console.error("Webhook: order/amount verification failed", { orderId });
+            console.error("Webhook: order/amount verification failed",
+              { orderId, reason: verification.reason || session.payment_status });
           }
         } else {
           // No order was created before checkout (e.g. direct Stripe flow):
@@ -160,8 +233,12 @@ export async function POST(request: NextRequest) {
     }
   } catch (err: any) {
     console.error(`Error handling webhook event ${event.type}:`, err.message);
+    // Mark failed so Stripe's retry is reprocessed, not treated as duplicate.
+    if (claimRef) await claimRef.update({ status: "failed", failedAt: now }).catch(() => {});
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 
+  if (claimRef)
+    await claimRef.update({ status: "processed", processedAt: now }).catch(() => {});
   return NextResponse.json({ received: true });
 }

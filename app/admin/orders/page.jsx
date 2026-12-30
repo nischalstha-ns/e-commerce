@@ -78,6 +78,11 @@ function printInvoice(order, shop) {
 export default function OrdersPage() {
   const { data: orders = [], isLoading } = useOrders();
   const [search, setSearch] = useState("");
+  // Deep link from admin global search: /admin/...?search=term
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("search");
+    if (q) setSearch(q);
+  }, []);
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [selected, setSelected] = useState(new Set());

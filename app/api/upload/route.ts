@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { v2 as cloudinary } from 'cloudinary';
-import { verifyRequestToken, getUserRole } from '@/lib/saas/firebase-admin';
+import { requirePermission } from '@/lib/security/serverGuard';
+import { validateImageUpload } from '@/lib/security/uploadValidation';
+import { clientIp, rateLimitAsync } from '@/lib/security/rateLimit';
 
 try {
   cloudinary.config({
@@ -14,22 +16,19 @@ try {
   }
 }
 
-const ALLOWED_TYPES = new Set([
-  'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif',
-]);
 const MAX_BYTES = 8 * 1024 * 1024; // 8 MB
 
 export async function POST(request: NextRequest) {
   try {
-    // Uploads cost money / quota — only signed-in staff may upload.
-    const uid = await verifyRequestToken(request);
-    if (!uid) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    const role = await getUserRole(uid);
-    if (role !== 'admin' && role !== 'shop') {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    }
+    // Uploads cost money / quota — signed-in staff with media:create only
+    // (super/shop admin, manager, inventory staff; legacy admin/shop map in).
+    // Token is verified with checkRevoked via the server guard.
+    const guard = await requirePermission(request, 'media:create');
+    if (guard.response) return guard.response;
+    const { actor } = guard;
+
+    if (!(await rateLimitAsync(`upload:${actor.uid}:${clientIp(request.headers)}`, 30)))
+      return NextResponse.json({ error: 'Too many uploads. Please wait a minute.' }, { status: 429 });
 
     if (!process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_KEY || !process.env.CLOUDINARY_API_SECRET) {
       return NextResponse.json({ error: 'Cloudinary not configured' }, { status: 500 });
@@ -42,45 +41,54 @@ export async function POST(request: NextRequest) {
     if (!file) {
       return NextResponse.json({ error: 'No file provided' }, { status: 400 });
     }
-    if (!ALLOWED_TYPES.has(file.type)) {
-      return NextResponse.json(
-        { error: 'Only image files (jpeg, png, webp, gif, avif) are allowed' },
-        { status: 400 }
-      );
-    }
     if (file.size > MAX_BYTES) {
-      return NextResponse.json(
-        { error: 'File too large (max 8 MB)' },
-        { status: 413 }
-      );
+      return NextResponse.json({ error: 'File too large (max 8 MB)' }, { status: 413 });
     }
     if (!/^[a-zA-Z0-9_-]{1,64}$/.test(folder)) {
       return NextResponse.json({ error: 'Invalid folder' }, { status: 400 });
     }
 
-    const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
+    const buffer = Buffer.from(await file.arrayBuffer());
 
+    // Magic-byte validation: declared MIME/extension are not trusted.
+    // Rejects spoofed types, SVG/scripts, oversize dimensions/pixels.
+    const validation = validateImageUpload({
+      bytes: buffer,
+      declaredType: file.type,
+      fileName: file.name,
+      maxBytes: MAX_BYTES,
+    });
+    if (!validation.ok) {
+      return NextResponse.json({ error: validation.errors[0] }, { status: 400 });
+    }
+
+    const publicId = `${validation.safeName.replace(/\.[a-z0-9]+$/, '')}-${Date.now()}`;
     const result = await new Promise((resolve, reject) => {
       cloudinary.uploader.upload_stream(
         {
           folder,
+          public_id: publicId,
           resource_type: 'image',
           transformation: [
             { width: 800, height: 800, crop: 'fill' },
-            { quality: 'auto', fetch_format: 'auto' }
-          ]
+            { quality: 'auto', fetch_format: 'auto' },
+          ],
         },
         (error, result) => {
           if (error) reject(error);
           else resolve(result);
-        }
+        },
       ).end(buffer);
     });
 
-    return NextResponse.json({ url: (result as any).secure_url });
+    return NextResponse.json({
+      url: (result as any).secure_url,
+      format: validation.kind,
+      width: validation.width,
+      height: validation.height,
+    });
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Upload failed';
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    console.error('Upload failed:', error instanceof Error ? error.message : error);
+    return NextResponse.json({ error: 'Upload failed' }, { status: 500 });
   }
 }

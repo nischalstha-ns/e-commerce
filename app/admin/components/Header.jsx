@@ -10,6 +10,7 @@ import toast from "react-hot-toast";
 import NotificationCenter from "./NotificationCenter";
 import { useNotifications } from "@/lib/hooks/useNotifications";
 import ThemeToggle from "../../components/ThemeToggle";
+import GlobalSearch from "./GlobalSearch";
 
 export default function Header({ toggleSidebar }) {
     const { user, userRole } = useAuth();
@@ -50,6 +51,7 @@ export default function Header({ toggleSidebar }) {
             </div>
 
             <div className="flex items-center gap-3">
+                <GlobalSearch />
                 {/* Theme Toggle */}
                 <ThemeToggle />
                 

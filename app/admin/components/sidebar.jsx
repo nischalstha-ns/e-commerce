@@ -8,6 +8,7 @@ import {
   LayoutDashboard, Package, Tag, Layers, ShoppingCart, Users, Star, Folder,
   LogOut, BarChart3, Settings, Monitor, Home, FileText, Image as ImageIcon,
   TicketPercent, Database, ShieldCheck, History, MonitorSmartphone,
+  Wallet, LayoutTemplate, Palette, Menu as MenuIcon, Blocks,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { signOut } from "firebase/auth";
@@ -64,6 +65,10 @@ export default function Sidebar() {
         { name: "Pages", link: "/admin/pages", icon: FileText },
         { name: "Media", link: "/admin/media", icon: ImageIcon },
         { name: "Homepage", link: "/admin/homepage", icon: Home },
+        { name: "Page Builder", link: "/admin/cms/page-builder", icon: LayoutTemplate },
+        { name: "Appearance", link: "/admin/appearance", icon: Palette },
+        { name: "Menus", link: "/admin/appearance/menus", icon: MenuIcon },
+        { name: "Modules", link: "/admin/appearance/modules", icon: Blocks },
         { name: "Theme", link: "/admin/theme", icon: Monitor },
       ],
     },
@@ -71,6 +76,7 @@ export default function Sidebar() {
       title: "Reports",
       items: [
         { name: "Analytics / Reports", link: "/admin/analytics", icon: BarChart3 },
+        { name: "Finance", link: "/admin/finance", icon: Wallet },
         { name: "Shop Dashboard", link: "/admin/shop-dashboard", icon: StoreIcon },
         { name: "History", link: "/admin/history", icon: History },
       ],

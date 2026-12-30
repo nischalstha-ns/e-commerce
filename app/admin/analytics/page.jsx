@@ -10,6 +10,7 @@ import { useProducts } from "@/lib/firestore/products/read";
 import { useReviewStats } from "@/lib/firestore/reviews/read";
 import LoadingSpinner from "@/app/components/LoadingSpinner";
 import { fmtRs, toDate, downloadText, toCsv, inputCls, cardCls } from "../products/components/shared";
+import { resolveDateRange, aggregateOrders } from "@/lib/admin/analytics";
 
 /**
  * True analytics: revenue counts DELIVERED orders only (cancelled/rejected/
@@ -17,7 +18,7 @@ import { fmtRs, toDate, downloadText, toCsv, inputCls, cardCls } from "../produc
  * sold (online orders + POS sales), with a date range filter.
  */
 const RANGES = [
-  ["today", "Today"], ["7d", "Last 7 days"], ["30d", "Last 30 days"],
+  ["today", "Today"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"],
   ["all", "All time"], ["custom", "Custom"],
 ];
 const normStatus = (o) => (o.status === "processing" ? "accepted" : o.status || "pending");
@@ -40,20 +41,7 @@ export default function AnalyticsPage() {
     );
   }, []);
 
-  const { start, end } = useMemo(() => {
-    const now = new Date();
-    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
-    if (range === "today") return { start: new Date(now.getFullYear(), now.getMonth(), now.getDate()), end: endOfToday };
-    if (range === "7d") return { start: new Date(now.getTime() - 6 * 864e5), end: endOfToday };
-    if (range === "30d") return { start: new Date(now.getTime() - 29 * 864e5), end: endOfToday };
-    if (range === "custom") {
-      return {
-        start: from ? new Date(`${from}T00:00:00`) : null,
-        end: to ? new Date(`${to}T23:59:59`) : null,
-      };
-    }
-    return { start: null, end: null };
-  }, [range, from, to]);
+  const { start, end } = useMemo(() => resolveDateRange(range, from, to), [range, from, to]);
 
   const inRange = (v) => {
     const d = toDate(v);
@@ -136,6 +124,10 @@ export default function AnalyticsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orders, sales, products, start, end]);
 
+  const sharedAgg = useMemo(
+    () => aggregateOrders(orders, sales, { start, end }),
+    [orders, sales, start, end]
+  );
   const lowStock = products.filter((p) => Number(p.stock) <= 5 && (p.status || "active") === "active");
 
   const exportCsv = () =>
@@ -260,6 +252,9 @@ export default function AnalyticsPage() {
               ))}
             </div>
             <p className="text-sm text-gray-500 mt-3">
+              Shared aggregates check: {sharedAgg.orderCount} orders · {sharedAgg.deliveredCount} delivered · COD due {fmtRs(sharedAgg.codDue)}.
+            </p>
+            <p className="text-sm text-gray-500 mt-1">
               Cancelled/rejected rate: {stats.cancelRate.toFixed(1)}% · Average rating:{" "}
               {reviewStats?.averageRating ? Number(reviewStats.averageRating).toFixed(1) : "—"} ({reviewStats?.total || 0} reviews)
             </p>
