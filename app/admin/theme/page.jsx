@@ -87,7 +87,7 @@ export default function ThemeManagement() {
       <div className="flex justify-between items-center">
         <div>
           <h1 className="text-2xl font-bold">Theme Management</h1>
-          <p className="text-gray-600">Customize your store's appearance and branding</p>
+          <p className="text-gray-600">Customize your store&apos;s appearance and branding</p>
         </div>
         
         <div className="flex items-center gap-4">

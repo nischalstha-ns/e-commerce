@@ -51,7 +51,7 @@ export default function TestAdminPage() {
             {!canAccessAdminPanel() && (
               <div className="p-4 bg-red-50 border border-red-200 rounded-lg">
                 <p className="text-red-800">
-                  You don't have admin access. Your role is: {userRole || 'unknown'}
+                  You don&apos;t have admin access. Your role is: {userRole || 'unknown'}
                 </p>
                 <p className="text-red-600 text-sm mt-1">
                   Use the Role Debugger on the dashboard to set yourself as admin.

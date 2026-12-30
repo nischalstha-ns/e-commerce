@@ -2,120 +2,132 @@
 
 import { Star } from "lucide-react";
 
-const Rating = ({ rating, ratingCount }) => {
-  const fullStars = Math.floor(rating || 0);
-  const emptyStars = 5 - fullStars;
+/** Real reviews only — no sample reviews, no invented rating breakdown. */
 
+export const Rating = ({ rating, ratingCount }) => {
+  const value = Number(rating) || 0;
+  if (value <= 0) return null;
   return (
-    <div className="flex items-center">
-      <div className="flex items-center text-orange-400">
-        {[...Array(fullStars)].map((_, i) => (
-          <Star key={`full-${i}`} className="w-4 h-4 fill-current" />
+    <span className="inline-flex items-center" aria-label={`Rated ${value.toFixed(1)} out of 5`}>
+      <span className="flex items-center text-orange-400">
+        {[1, 2, 3, 4, 5].map((i) => (
+          <Star
+            key={i}
+            className={`w-4 h-4 ${i <= Math.round(value) ? "fill-current" : "text-gray-300 dark:text-gray-600"}`}
+          />
         ))}
-        {[...Array(emptyStars)].map((_, i) => (
-          <Star key={`empty-${i}`} className="w-4 h-4 text-gray-300 dark:text-gray-600" />
-        ))}
-      </div>
-      <span className="text-sm text-gray-500 dark:text-gray-400 ml-1.5 font-medium">{rating || 0}</span>
-      {ratingCount && <span className="text-sm text-gray-400 dark:text-gray-500 ml-1">({ratingCount})</span>}
-    </div>
+      </span>
+      <span className="text-sm text-gray-500 dark:text-gray-400 ml-1.5 font-medium">
+        {value.toFixed(1)}
+      </span>
+      {ratingCount > 0 && (
+        <span className="text-sm text-gray-400 dark:text-gray-500 ml-1">({ratingCount})</span>
+      )}
+    </span>
   );
 };
 
+function reviewDate(review) {
+  const v = review.createdAt || review.timestampCreate || review.date;
+  if (!v) return "";
+  const d = v.seconds ? new Date(v.seconds * 1000) : new Date(v);
+  return Number.isFinite(d.getTime()) ? d.toLocaleDateString() : "";
+}
+
 export const ReviewCard = ({ review }) => (
   <div className="bg-white dark:bg-gray-800 p-5 rounded-xl border border-gray-200/80 dark:border-gray-700 flex items-start space-x-4 h-full theme-transition">
-    <img 
-      src={review.userPhoto || `https://i.pravatar.cc/48?u=${review.userName}`} 
-      alt={review.userName} 
-      className="w-12 h-12 rounded-full" 
-    />
+    <div
+      className="w-12 h-12 shrink-0 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 flex items-center justify-center font-bold"
+      aria-hidden="true"
+    >
+      {(review.userName || "C").trim().charAt(0).toUpperCase()}
+    </div>
     <div>
       <div className="flex flex-wrap items-center mb-1 gap-x-2">
-        <h5 className="font-bold text-gray-900 dark:text-gray-100">{review.userName}</h5>
+        <h5 className="font-bold text-gray-900 dark:text-gray-100">
+          {review.userName || "Customer"}
+        </h5>
         <Rating rating={review.rating} />
       </div>
-      <p className="text-sm text-green-600 dark:text-green-400 font-semibold mb-2">Verified buyer</p>
-      <p className="text-sm text-gray-600 dark:text-gray-400 leading-relaxed">{review.comment}</p>
-      {review.date && (
-        <p className="text-xs text-gray-400 dark:text-gray-500 mt-2">
-          {new Date(review.date).toLocaleDateString()}
+      {review.verified && (
+        <p className="text-sm text-green-600 dark:text-green-400 font-semibold mb-2">
+          Verified buyer
         </p>
+      )}
+      {review.title && (
+        <p className="font-semibold text-gray-900 dark:text-gray-100">{review.title}</p>
+      )}
+      <p className="text-sm text-gray-600 dark:text-gray-400 leading-relaxed">{review.comment}</p>
+      {reviewDate(review) && (
+        <p className="text-xs text-gray-400 dark:text-gray-500 mt-2">{reviewDate(review)}</p>
       )}
     </div>
   </div>
 );
 
-export const RatingBreakdownCard = ({ overallRating = 4.7, totalReviews = 458, breakdown }) => {
-  const defaultBreakdown = [
-    { stars: 5, percent: 75 },
-    { stars: 4, percent: 15 },
-    { stars: 3, percent: 5 },
-    { stars: 2, percent: 2 },
-    { stars: 1, percent: 3 }
-  ];
-
-  const ratingBreakdown = breakdown || defaultBreakdown;
-
+export const RatingBreakdownCard = ({ reviews = [] }) => {
+  const rated = reviews.filter((r) => Number(r.rating) >= 1 && Number(r.rating) <= 5);
+  if (rated.length === 0) {
+    return (
+      <div className="bg-white dark:bg-gray-800 p-5 rounded-xl border border-gray-200/80 dark:border-gray-700 theme-transition">
+        <p className="font-semibold text-gray-900 dark:text-gray-100">No ratings yet</p>
+        <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+          Ratings appear here after customers review this product.
+        </p>
+      </div>
+    );
+  }
+  const average = rated.reduce((s, r) => s + Number(r.rating), 0) / rated.length;
   return (
     <div className="bg-white dark:bg-gray-800 p-5 rounded-xl border border-gray-200/80 dark:border-gray-700 theme-transition">
       <div className="flex items-center mb-2">
-        <Rating rating={overallRating} />
-        <span className="ml-2 font-bold text-lg text-gray-900 dark:text-gray-100">{overallRating} out of 5</span>
+        <Rating rating={average} />
+        <span className="ml-2 font-bold text-lg text-gray-900 dark:text-gray-100">
+          {average.toFixed(1)} out of 5
+        </span>
       </div>
-      <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">{totalReviews} global ratings</p>
+      <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+        {rated.length} customer {rated.length === 1 ? "rating" : "ratings"}
+      </p>
       <div className="space-y-1.5">
-        {ratingBreakdown.map(item => (
-          <div key={item.stars} className="flex items-center gap-2 text-sm">
-            <span className="text-gray-600 dark:text-gray-400">{item.stars}</span>
-            <Star className="w-4 h-4 text-orange-400 fill-current" />
-            <div className="w-full bg-gray-200 dark:bg-gray-600 rounded-full h-1.5">
-              <div 
-                className="bg-orange-400 h-1.5 rounded-full transition-all duration-300" 
-                style={{width: `${item.percent}%`}}
-              />
+        {[5, 4, 3, 2, 1].map((stars) => {
+          const count = rated.filter((r) => Math.round(Number(r.rating)) === stars).length;
+          const percent = Math.round((count / rated.length) * 100);
+          return (
+            <div key={stars} className="flex items-center gap-2 text-sm">
+              <span className="text-gray-600 dark:text-gray-400">{stars}</span>
+              <Star className="w-4 h-4 text-orange-400 fill-current" />
+              <div className="w-full bg-gray-200 dark:bg-gray-600 rounded-full h-1.5">
+                <div
+                  className="bg-orange-400 h-1.5 rounded-full transition-all duration-300"
+                  style={{ width: `${percent}%` }}
+                />
+              </div>
+              <span className="text-gray-600 dark:text-gray-400 w-8 text-right">{percent}%</span>
             </div>
-            <span className="text-gray-600 dark:text-gray-400 w-8 text-right">{item.percent}%</span>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
 };
 
-const defaultReviews = [
-  {
-    id: 1,
-    userName: "Michael Jonathan",
-    rating: 4.5,
-    comment: "It's a very good product. Great quality and fast delivery. Highly recommended for anyone looking for this type of item.",
-    date: "2024-01-15T10:30:00Z",
-    verified: true
-  },
-  {
-    id: 2,
-    userName: "Sarah Wilson",
-    rating: 5,
-    comment: "Excellent product! Exceeded my expectations. The quality is outstanding and it arrived exactly as described.",
-    date: "2024-01-14T15:45:00Z",
-    verified: true
+export default function ProductReviews({ reviews = [] }) {
+  if (!reviews.length) {
+    return (
+      <div className="text-center py-6">
+        <p className="text-gray-600 dark:text-gray-400">No reviews yet</p>
+        <p className="text-sm text-gray-500 mt-2">Be the first to review this product.</p>
+      </div>
+    );
   }
-];
-
-export default function ProductReviews({ reviews = [], overallRating, totalReviews, breakdown }) {
-  const sampleReviews = reviews.length > 0 ? reviews : defaultReviews;
-
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <div className="lg:col-span-1">
-        <RatingBreakdownCard 
-          overallRating={overallRating}
-          totalReviews={totalReviews}
-          breakdown={breakdown}
-        />
+        <RatingBreakdownCard reviews={reviews} />
       </div>
-      
       <div className="lg:col-span-2 space-y-4">
-        {sampleReviews.map((review) => (
+        {reviews.map((review) => (
           <ReviewCard key={review.id} review={review} />
         ))}
       </div>

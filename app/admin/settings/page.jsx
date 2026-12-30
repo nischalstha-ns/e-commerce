@@ -1,188 +1,302 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useAuth } from "@/contexts/AuthContext";
-import { useShopProfile } from "@/lib/firestore/shop/read";
-import { updateShopProfile } from "@/lib/firestore/shop/write";
-import { useTranslation } from "@/lib/hooks/useTranslation";
-import { Store, Mail, Phone, MapPin, CreditCard, Truck, Save } from "lucide-react";
-import LoadingSpinner from "@/app/components/LoadingSpinner";
+import { useEffect, useRef, useState } from "react";
+import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
+import {
+  Store, CreditCard, Truck, Save, Palette, Upload, QrCode, Share2,
+} from "lucide-react";
 import toast from "react-hot-toast";
+import { db } from "@/lib/firestore/firebase";
+import { useAuth } from "@/contexts/AuthContext";
+import { uploadAdminImage } from "@/lib/firestore/products/write";
+import LoadingSpinner from "@/app/components/LoadingSpinner";
+import { inputCls, labelCls, cardCls } from "../products/components/shared";
+
+/**
+ * Store settings that drive the storefront. Saved to the public-read
+ * Firestore doc `settings/shop` (canonical, read by lib/shop/settings.ts
+ * and lib/storefront.js) and mirrored to `settings/store` + `shops/{uid}`
+ * for defensive/legacy readers. Field aliases (esewaQrUrl, esewaNumber,
+ * logoUrl, enabledPaymentMethods…) are written alongside so every reader
+ * shape sees the same values.
+ */
+const DEFAULTS = {
+  shopName: "", tagline: "", description: "", logoURL: "",
+  email: "", phone: "", whatsapp: "", address: "", city: "",
+  pan: "", openingHours: "",
+  deliveryFee: 0, freeDeliveryThreshold: 0, deliveryNote: "", pickupEnabled: false,
+  codEnabled: true, paymentDetails: "",
+  esewaId: "", esewaQrURL: "", fonepayId: "", fonepayQrURL: "", khaltiId: "", khaltiQrURL: "",
+  esewaEnabled: true, fonepayEnabled: true, khaltiEnabled: true, stripeEnabled: false,
+  bankName: "", bankAccountName: "", bankAccountNumber: "", bankQrURL: "",
+  primaryColor: "#2563eb", accentColor: "#16a34a",
+  facebookURL: "", instagramURL: "", tiktokURL: "", youtubeURL: "",
+};
+
+function ImageField({ label, value, onChange, folder = "settings" }) {
+  const ref = useRef(null);
+  const [uploading, setUploading] = useState(false);
+  const upload = async (file) => {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const { url } = await uploadAdminImage(file, folder);
+      onChange(url);
+      toast.success(`${label} uploaded — remember to Save`);
+    } catch (err) {
+      toast.error(err.message || "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+  return (
+    <div>
+      <label className={labelCls}>{label}</label>
+      <div className="flex items-start gap-3">
+        {value ? (
+          <img src={value} alt={label} className="w-20 h-20 object-contain rounded-lg border dark:border-gray-600 bg-white" />
+        ) : (
+          <span className="w-20 h-20 rounded-lg border border-dashed dark:border-gray-600 flex items-center justify-center text-gray-400">
+            <QrCode className="w-6 h-6" />
+          </span>
+        )}
+        <div className="flex-1 space-y-2">
+          <input className={inputCls} placeholder="Paste image URL…" value={value || ""} onChange={(e) => onChange(e.target.value)} />
+          <button type="button" disabled={uploading} onClick={() => ref.current?.click()}
+            className="flex items-center gap-2 px-3 py-1.5 bg-gray-100 dark:bg-gray-700 rounded-lg text-sm font-medium disabled:opacity-50">
+            <Upload className="w-4 h-4" /> {uploading ? "Uploading…" : "Upload image"}
+          </button>
+          <input ref={ref} type="file" accept="image/*" hidden onChange={(e) => upload(e.target.files[0])} />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function SettingsPage() {
-  const t = useTranslation();
   const { user } = useAuth();
-  const { data: shopProfile, isLoading } = useShopProfile(user?.uid);
-  const [formData, setFormData] = useState({
-    shopName: "",
-    description: "",
-    email: "",
-    phone: "",
-    address: "",
-    paymentDetails: "",
-    deliveryFee: 0,
-    freeDeliveryThreshold: 0
-  });
-  const [isSaving, setSaving] = useState(false);
+  const [form, setForm] = useState(DEFAULTS);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
   useEffect(() => {
-    if (shopProfile) {
-      setFormData({
-        shopName: shopProfile.shopName || "",
-        description: shopProfile.description || "",
-        email: shopProfile.email || "",
-        phone: shopProfile.phone || "",
-        address: shopProfile.address || "",
-        paymentDetails: shopProfile.paymentDetails || "",
-        deliveryFee: shopProfile.deliveryFee || 0,
-        freeDeliveryThreshold: shopProfile.freeDeliveryThreshold || 0
-      });
+    if (!db) {
+      setLoading(false);
+      return;
     }
-  }, [shopProfile]);
+    (async () => {
+      try {
+        const [storeSnap, shopSnap] = await Promise.all([
+          getDoc(doc(db, "settings", "store")).catch(() => null),
+          getDoc(doc(db, "settings", "shop")).catch(() => null),
+        ]);
+        if (storeSnap?.exists() || shopSnap?.exists()) {
+          const merged = { ...(storeSnap?.data() || {}), ...(shopSnap?.data() || {}) };
+          setForm({
+            ...DEFAULTS, ...merged,
+            logoURL: merged.logoURL || merged.logoUrl || "",
+            esewaQrURL: merged.esewaQrURL || merged.esewaQrUrl || "",
+            fonepayQrURL: merged.fonepayQrURL || merged.fonepayQrUrl || "",
+            khaltiQrURL: merged.khaltiQrURL || merged.khaltiQrUrl || "",
+            bankQrURL: merged.bankQrURL || merged.bankQrUrl || "",
+            esewaId: merged.esewaId || merged.esewaNumber || "",
+            fonepayId: merged.fonepayId || merged.fonepayNumber || "",
+            khaltiId: merged.khaltiId || merged.khaltiNumber || "",
+            codEnabled: merged.enabledPaymentMethods ? merged.enabledPaymentMethods.includes("cod") : merged.codEnabled !== false,
+            esewaEnabled: merged.enabledPaymentMethods ? merged.enabledPaymentMethods.includes("esewa") : true,
+            fonepayEnabled: merged.enabledPaymentMethods ? merged.enabledPaymentMethods.includes("fonepay") : true,
+            khaltiEnabled: merged.enabledPaymentMethods ? merged.enabledPaymentMethods.includes("khalti") : true,
+            stripeEnabled: merged.enabledPaymentMethods ? merged.enabledPaymentMethods.includes("stripe") : false,
+          });
+        } else if (user?.uid) {
+          // First run: seed from the legacy shop profile if one exists.
+          const legacy = await getDoc(doc(db, "shops", user.uid)).catch(() => null);
+          if (legacy?.exists()) setForm({ ...DEFAULTS, ...legacy.data() });
+        }
+      } catch {
+        toast.error("Could not load settings");
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [user?.uid]);
 
-  const handleSubmit = async (e) => {
+  const save = async (e) => {
     e.preventDefault();
+    if (!form.shopName.trim()) return toast.error("Shop name is required");
+    if (form.pan && !/^\d{9}$/.test(form.pan.trim())) return toast.error("PAN must be 9 digits");
     setSaving(true);
+    const data = {
+      ...form,
+      shopName: form.shopName.trim(),
+      deliveryFee: Math.max(0, Number(form.deliveryFee) || 0),
+      freeDeliveryThreshold: Math.max(0, Number(form.freeDeliveryThreshold) || 0),
+      whatsapp: form.whatsapp || form.phone,
+      // Aliases for lib/shop/settings.ts + lib/storefront.js readers.
+      logoUrl: form.logoURL,
+      esewaQrUrl: form.esewaQrURL, fonepayQrUrl: form.fonepayQrURL,
+      khaltiQrUrl: form.khaltiQrURL, bankQrUrl: form.bankQrURL,
+      esewaNumber: form.esewaId, fonepayNumber: form.fonepayId, khaltiNumber: form.khaltiId,
+      enabledPaymentMethods: [
+        ...(form.codEnabled ? ["cod"] : []),
+        ...(form.esewaEnabled ? ["esewa"] : []),
+        ...(form.fonepayEnabled ? ["fonepay"] : []),
+        ...(form.khaltiEnabled ? ["khalti"] : []),
+        ...(form.stripeEnabled ? ["stripe"] : []),
+      ],
+      updatedAt: serverTimestamp(),
+    };
+    if (!data.enabledPaymentMethods.length) data.enabledPaymentMethods = ["cod"];
     try {
-      await updateShopProfile({ userId: user.uid, data: formData });
-      toast.success(t.settingsSaved);
-    } catch (error) {
-      toast.error(t.failedToSave);
+      await setDoc(doc(db, "settings", "shop"), data, { merge: true });
+      await setDoc(doc(db, "settings", "store"), data, { merge: true }).catch(() => {});
+      if (user?.uid) {
+        // Mirror for legacy readers; ignore failure (settings/store is truth).
+        await setDoc(doc(db, "shops", user.uid), data, { merge: true }).catch(() => {});
+      }
+      toast.success("Settings saved — storefront reads settings/shop");
+    } catch (err) {
+      toast.error(err.message || "Failed to save settings");
     } finally {
       setSaving(false);
     }
   };
 
-  if (isLoading) return <LoadingSpinner size="lg" label={t.loading} />;
+  if (loading) return <LoadingSpinner size="lg" label="Loading settings…" />;
+
+  const section = (Icon, title, children, color = "text-blue-600") => (
+    <section className={cardCls}>
+      <div className="flex items-center gap-3 mb-5">
+        <Icon className={`w-6 h-6 ${color}`} />
+        <h3 className="text-xl font-semibold text-gray-900 dark:text-white">{title}</h3>
+      </div>
+      {children}
+    </section>
+  );
+  const field = (label, key, props = {}) => (
+    <div key={key}>
+      <label className={labelCls}>{label}</label>
+      <input className={inputCls} value={form[key] ?? ""} onChange={(e) => set(key, e.target.value)} {...props} />
+    </div>
+  );
 
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-3xl font-bold text-gray-900 dark:text-white">{t.shopSettings}</h2>
-        <p className="text-gray-600 dark:text-gray-400 mt-1">Manage your shop profile and settings</p>
+        <h2 className="text-3xl font-bold text-gray-900 dark:text-white">Settings</h2>
+        <p className="text-gray-600 dark:text-gray-400 mt-1">
+          Shop identity, delivery, payment QRs and theme — saved to <code>settings/shop</code> for the storefront.
+        </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-6">
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-md p-6">
-          <div className="flex items-center gap-3 mb-6">
-            <Store className="w-6 h-6 text-blue-600" />
-            <h3 className="text-xl font-semibold text-gray-900 dark:text-white">{t.shopProfile}</h3>
-          </div>
+      <form onSubmit={save} className="space-y-6">
+        {section(Store, "Shop profile", (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {field("Shop name *", "shopName", { required: true, placeholder: "Nischal Fancy Store" })}
+            {field("Tagline", "tagline", { placeholder: "Fashion for everyone" })}
             <div className="md:col-span-2">
-              <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">{t.shopName}</label>
-              <input
-                type="text"
-                value={formData.shopName}
-                onChange={(e) => setFormData({ ...formData, shopName: e.target.value })}
-                className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500"
-                required
-              />
+              <ImageField label="Shop logo" value={form.logoURL} onChange={(v) => set("logoURL", v)} />
             </div>
             <div className="md:col-span-2">
-              <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">{t.shopDescription}</label>
-              <textarea
-                rows={3}
-                value={formData.description}
-                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500"
-              />
+              <label className={labelCls}>Description</label>
+              <textarea rows={3} className={inputCls} value={form.description} onChange={(e) => set("description", e.target.value)} />
             </div>
-            <div>
-              <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">{t.contactEmail}</label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-                <input
-                  type="email"
-                  value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  className="w-full pl-10 pr-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  required
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">{t.contactPhone}</label>
-              <div className="relative">
-                <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-                <input
-                  type="tel"
-                  value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                  className="w-full pl-10 pr-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  required
-                />
-              </div>
-            </div>
-            <div className="md:col-span-2">
-              <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">{t.address}</label>
-              <div className="relative">
-                <MapPin className="absolute left-3 top-3 w-5 h-5 text-gray-400" />
-                <textarea
-                  rows={2}
-                  value={formData.address}
-                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                  className="w-full pl-10 pr-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-            </div>
+            {field("Phone", "phone", { type: "tel", placeholder: "98XXXXXXXX" })}
+            {field("WhatsApp number", "whatsapp", { type: "tel", placeholder: "Same as phone if blank" })}
+            {field("Email", "email", { type: "email" })}
+            {field("PAN (9 digits, shown on invoice)", "pan", { inputMode: "numeric", maxLength: 9 })}
+            {field("Address", "address", { placeholder: "Street, area" })}
+            {field("City / district", "city", { placeholder: "Kathmandu" })}
+            {field("Opening hours", "openingHours", { placeholder: "Sun–Fri 10am–8pm" })}
           </div>
-        </div>
+        ))}
 
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-md p-6">
-          <div className="flex items-center gap-3 mb-6">
-            <CreditCard className="w-6 h-6 text-green-600" />
-            <h3 className="text-xl font-semibold text-gray-900 dark:text-white">{t.paymentDetails}</h3>
-          </div>
-          <div>
-            <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">Bank Account / Payment Info</label>
-            <textarea
-              rows={3}
-              value={formData.paymentDetails}
-              onChange={(e) => setFormData({ ...formData, paymentDetails: e.target.value })}
-              placeholder="Enter bank account details or payment information"
-              className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-md p-6">
-          <div className="flex items-center gap-3 mb-6">
-            <Truck className="w-6 h-6 text-purple-600" />
-            <h3 className="text-xl font-semibold text-gray-900 dark:text-white">{t.deliverySettings}</h3>
-          </div>
+        {section(Truck, "Delivery", (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">Delivery Fee (Rs.)</label>
-              <input
-                type="number"
-                step="0.01"
-                value={formData.deliveryFee}
-                onChange={(e) => setFormData({ ...formData, deliveryFee: parseFloat(e.target.value) })}
-                className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500"
-              />
+              <label className={labelCls}>Delivery fee (Rs.)</label>
+              <input type="number" min="0" step="1" className={inputCls} value={form.deliveryFee}
+                onChange={(e) => set("deliveryFee", e.target.value)} />
+              <p className="text-xs text-gray-500 mt-1">Charged at checkout unless the free-delivery threshold is reached.</p>
             </div>
             <div>
-              <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">Free Delivery Threshold (Rs.)</label>
-              <input
-                type="number"
-                step="0.01"
-                value={formData.freeDeliveryThreshold}
-                onChange={(e) => setFormData({ ...formData, freeDeliveryThreshold: parseFloat(e.target.value) })}
-                className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500"
-              />
+              <label className={labelCls}>Free delivery above (Rs., 0 = never free)</label>
+              <input type="number" min="0" step="1" className={inputCls} value={form.freeDeliveryThreshold}
+                onChange={(e) => set("freeDeliveryThreshold", e.target.value)} />
+            </div>
+            {field("Delivery note (shown at checkout)", "deliveryNote", { placeholder: "Delivery in 2–3 days inside valley" })}
+            <label className="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-200 self-end pb-2">
+              <input type="checkbox" checked={Boolean(form.pickupEnabled)} onChange={(e) => set("pickupEnabled", e.target.checked)} />
+              Allow shop pickup
+            </label>
+          </div>
+        ), "text-purple-600")}
+
+        {section(CreditCard, "Payments (Nepal)", (
+          <div className="space-y-5">
+            <div className="flex flex-wrap gap-x-6 gap-y-2">
+              {[["codEnabled", "Cash on Delivery (COD)"], ["esewaEnabled", "eSewa QR"], ["fonepayEnabled", "FonePay QR"], ["khaltiEnabled", "Khalti QR"], ["stripeEnabled", "Card (Stripe)"]]
+                .map(([key, label]) => (
+                  <label key={key} className="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
+                    <input type="checkbox" checked={Boolean(form[key])} onChange={(e) => set(key, e.target.checked)} />
+                    {label}
+                  </label>
+                ))}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {field("eSewa ID / mobile", "esewaId", { placeholder: "98XXXXXXXX" })}
+              {field("FonePay ID / mobile", "fonepayId", { placeholder: "98XXXXXXXX" })}
+              {field("Khalti ID / mobile", "khaltiId", { placeholder: "98XXXXXXXX" })}
+              <ImageField label="eSewa QR" value={form.esewaQrURL} onChange={(v) => set("esewaQrURL", v)} />
+              <ImageField label="FonePay QR" value={form.fonepayQrURL} onChange={(v) => set("fonepayQrURL", v)} />
+              <ImageField label="Khalti QR" value={form.khaltiQrURL} onChange={(v) => set("khaltiQrURL", v)} />
+              {field("Bank name", "bankName")}
+              {field("Bank account name", "bankAccountName")}
+              {field("Bank account number", "bankAccountNumber")}
+              <ImageField label="Bank QR" value={form.bankQrURL} onChange={(v) => set("bankQrURL", v)} />
+            </div>
+            <div>
+              <label className={labelCls}>Payment instructions (shown to customer)</label>
+              <textarea rows={3} className={inputCls} value={form.paymentDetails}
+                onChange={(e) => set("paymentDetails", e.target.value)}
+                placeholder="Scan the QR, pay, then send screenshot on WhatsApp with your order number." />
             </div>
           </div>
-        </div>
+        ), "text-green-600")}
+
+        {section(Palette, "Theme", (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              ["Primary colour (buttons/links)", "primaryColor"],
+              ["Accent colour (prices/badges)", "accentColor"],
+            ].map(([label, key]) => (
+              <div key={key}>
+                <label className={labelCls}>{label}</label>
+                <div className="flex gap-2 items-center">
+                  <input type="color" className="w-12 h-10 rounded cursor-pointer" value={form[key] || "#2563eb"}
+                    onChange={(e) => set(key, e.target.value)} />
+                  <input className={inputCls} value={form[key] || ""} onChange={(e) => set(key, e.target.value)} />
+                  <span className="shrink-0 px-3 py-2 rounded-lg text-white text-sm font-medium" style={{ background: form[key] || "#2563eb" }}>Preview</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        ), "text-pink-600")}
+
+        {section(Share2, "Social links", (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {field("Facebook page URL", "facebookURL", { type: "url" })}
+            {field("Instagram URL", "instagramURL", { type: "url" })}
+            {field("TikTok URL", "tiktokURL", { type: "url" })}
+            {field("YouTube URL", "youtubeURL", { type: "url" })}
+          </div>
+        ), "text-indigo-600")}
 
         <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={isSaving}
-            className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:bg-blue-400 transition-colors"
-          >
-            <Save className="w-5 h-5" />
-            {isSaving ? t.saving : t.save}
+          <button type="submit" disabled={saving}
+            className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-50">
+            <Save className="w-5 h-5" /> {saving ? "Saving…" : "Save settings"}
           </button>
         </div>
       </form>

@@ -1,416 +1,678 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useProduct } from "@/lib/firestore/products/read";
+import { Button, Chip, Tab, Tabs } from "@heroui/react";
+import {
+  ArrowLeft,
+  Heart,
+  MessageCircle,
+  Minus,
+  Plus,
+  Share2,
+  ShoppingCart,
+  Star,
+  Truck,
+} from "lucide-react";
+import toast from "react-hot-toast";
 import { useAuth } from "@/contexts/AuthContext";
+import { useProduct, useRelatedProducts } from "@/lib/firestore/products/read";
+import { useProductReviews } from "@/lib/firestore/reviews/read";
+import { createReview } from "@/lib/firestore/reviews/write";
 import { useCartStore } from "@/lib/store/cartStore";
 import { useWishlistStore } from "@/lib/store/wishlistStore";
-import { useReviews } from "@/lib/firestore/reviews/read";
-import ProductReviews from "../../shop/components/ProductReviews";
-import { Button, Chip, Tabs, Tab, Skeleton } from "@heroui/react";
-import { ShoppingCart, Heart, Star, ArrowLeft, Plus, Minus, Share2 } from "lucide-react";
-import Link from "next/link";
-import toast from "react-hot-toast";
+import {
+  PLACEHOLDER_IMAGE,
+  deliveryFor,
+  effectivePrice,
+  findVariant,
+  formatRs,
+  hasSale,
+  productImage,
+  ratingSummary,
+  useShopSettings,
+  variantOptions,
+  variantSkuFor,
+  whatsappLink,
+} from "@/lib/storefront";
 import Header from "../../components/Header";
-import { Providers } from "../../providers";
 import LoadingSpinner from "../../components/LoadingSpinner";
+import ProductCard from "../../shop/components/ProductCard";
+import ProductReviews, { Rating } from "../../shop/components/ProductReviews";
+
+function ReviewForm({ product }) {
+  const { user } = useAuth();
+  const [rating, setRating] = useState(5);
+  const [name, setName] = useState("");
+  const [comment, setComment] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [done, setDone] = useState(false);
+
+  useEffect(() => {
+    if (user?.displayName) setName((n) => n || user.displayName);
+  }, [user?.displayName]);
+
+  if (done) {
+    return (
+      <p className="text-green-700 dark:text-green-400 font-medium py-4">
+        Thank you! Your review was submitted and will appear after shop approval.
+      </p>
+    );
+  }
+  if (!user) {
+    return (
+      <div className="py-4">
+        <p className="text-gray-600 dark:text-gray-400 mb-3">
+          Sign in to write a review for this product.
+        </p>
+        <Button
+          as={Link}
+          href={`/login?redirect=${encodeURIComponent(`/product/${product.id}`)}`}
+          color="primary"
+          variant="bordered"
+        >
+          Sign In to Review
+        </Button>
+      </div>
+    );
+  }
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      await createReview({
+        productId: product.id,
+        productName: product.name,
+        userId: user.uid,
+        userName: name.trim() || user.displayName || "Customer",
+        userEmail: user.email || "",
+        rating,
+        comment,
+      });
+      setDone(true);
+      toast.success("Review submitted for approval");
+    } catch (error) {
+      toast.error(error.message || "Could not submit review");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="mt-8 border-t border-gray-200 dark:border-gray-700 pt-6 space-y-4">
+      <h3 className="font-semibold text-gray-900 dark:text-gray-100">Write a review</h3>
+      <div className="flex items-center gap-1" role="radiogroup" aria-label="Your rating">
+        {[1, 2, 3, 4, 5].map((value) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={rating === value}
+            aria-label={`${value} star${value > 1 ? "s" : ""}`}
+            onClick={() => setRating(value)}
+            className="p-1"
+          >
+            <Star
+              className={`w-7 h-7 ${value <= rating ? "text-orange-400 fill-current" : "text-gray-300"}`}
+            />
+          </button>
+        ))}
+        <span className="ml-2 text-sm text-gray-500">{rating} / 5</span>
+      </div>
+      <input
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        placeholder="Your name"
+        aria-label="Your name"
+        className="w-full sm:max-w-sm border border-gray-300 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2"
+      />
+      <textarea
+        value={comment}
+        onChange={(e) => setComment(e.target.value)}
+        placeholder="How is the quality, size and delivery?"
+        aria-label="Your review"
+        rows={3}
+        required
+        className="w-full border border-gray-300 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2"
+      />
+      <Button type="submit" color="primary" isLoading={submitting}>
+        Submit Review
+      </Button>
+    </form>
+  );
+}
 
 function ProductContent() {
-    const { id } = useParams();
-    const router = useRouter();
-    const { user } = useAuth();
-    const { addItem } = useCartStore();
-    const { toggleItem, isWishlisted } = useWishlistStore();
-    const { data: product, isLoading, error } = useProduct(id);
+  const { id } = useParams();
+  const router = useRouter();
+  const { data: product, isLoading, error } = useProduct(id);
+  const { data: reviews = [] } = useProductReviews(product?.id);
+  const { data: related = [] } = useRelatedProducts(product, 4);
+  const { settings } = useShopSettings();
+  const addItem = useCartStore((s) => s.addItem);
+  const toggleWishlist = useWishlistStore((s) => s.toggleItem);
+  const isLiked = useWishlistStore((s) => (product ? s.isWishlisted(product.id) : false));
 
-    const [selectedImage, setSelectedImage] = useState(0);
-    const [quantity, setQuantity] = useState(1);
-    const [isAdding, setIsAdding] = useState(false);
-    const [imageError, setImageError] = useState({});
-    const [isZoomed, setIsZoomed] = useState(false);
+  const [selectedImage, setSelectedImage] = useState(0);
+  const [quantity, setQuantity] = useState(1);
+  const [size, setSize] = useState(null);
+  const [color, setColor] = useState(null);
+  const [imageError, setImageError] = useState({});
+  const [isZoomed, setIsZoomed] = useState(false);
 
-    const isLiked = product ? isWishlisted(product.id) : false;
-    const stock = Number(product?.stock) || 0;
-    const { data: productReviews = [] } = useReviews(
-        product?.id ? { productId: product.id, status: "approved" } : { productId: "__none__" }
-    );
-    
-    // Get images array - handle both imageURLs and imageURL
-    const images = product?.imageURLs?.length > 0 
-        ? product.imageURLs 
-        : product?.imageURL 
-            ? [product.imageURL] 
-            : [];
-    
-    useEffect(() => {
-        if (images.length > 0) {
-            setSelectedImage(0);
-            setImageError({});
-        }
-    }, [product]);
-    
-    const handleImageError = (index) => {
-        setImageError(prev => ({ ...prev, [index]: true }));
-    };
+  const { sizes, colors } = useMemo(
+    () => variantOptions(product),
+    [product]
+  );
+  const variant = useMemo(
+    () => (product ? findVariant(product, size, color) : null),
+    [product, size, color]
+  );
 
-    const displayPrice = product?.salePrice || product?.price || 0;
-    const hasDiscount = product?.salePrice && product?.salePrice < product?.price;
-    const discountPercent = hasDiscount 
-        ? Math.round(((product.price - product.salePrice) / product.price) * 100)
-        : 0;
+  useEffect(() => {
+    setSelectedImage(0);
+    setImageError({});
+    setQuantity(1);
+    setSize(sizes.length === 1 ? sizes[0] : null);
+    setColor(colors.length === 1 ? colors[0] : null);
+    // Reset only when the product changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [product?.id]);
 
-    const handleAddToCart = async () => {
-        if (!user) {
-            toast.error("Please login to add items to cart");
-            router.push('/login');
-            return;
-        }
-
-        if (!product || stock < quantity) {
-            toast.error("Insufficient stock");
-            return;
-        }
-
-        setIsAdding(true);
-        try {
-            addItem({
-                id: product.id,
-                name: product.name,
-                price: Number(product.price) || 0,
-                salePrice: Number(product.salePrice) || null,
-                quantity: quantity,
-                imageURL: images[0] || product.imageURL || "/placeholder-product.jpg"
-            });
-            toast.success(`Added ${quantity} item(s) to cart!`);
-        } catch (error) {
-            toast.error("Failed to add to cart");
-        } finally {
-            setIsAdding(false);
-        }
-    };
-
-    const handleShare = async () => {
-        try {
-            await navigator.clipboard.writeText(window.location.href);
-            toast.success('Link copied!');
-        } catch {
-            // Ignore clipboard errors
-        }
-    };
-
-    if (isLoading) {
-        return (
-            <div className="min-h-screen bg-white dark:bg-gray-900">
-                <Header />
-                <div className="flex justify-center items-center min-h-[60vh]">
-                    <LoadingSpinner size="lg" />
-                </div>
-            </div>
-        );
-    }
-
-    if (error || !product) {
-        return (
-            <div className="min-h-screen bg-white dark:bg-gray-900">
-                <Header />
-                <div className="container mx-auto px-4 py-8">
-                    <div className="text-center py-16">
-                        <div className="text-6xl mb-4">😞</div>
-                        <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-2">
-                            {error ? 'Error Loading Product' : 'Product Not Found'}
-                        </h1>
-                        <p className="text-gray-600 dark:text-gray-400 mb-6">
-                            {error ? 'Please try again later' : 'This product may have been removed or doesn\'t exist'}
-                        </p>
-                        <div className="flex gap-4 justify-center">
-                            <Button onClick={() => router.back()} variant="bordered">
-                                Go Back
-                            </Button>
-                            <Button as={Link} href="/shop" color="primary">
-                                Browse Products
-                            </Button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        );
-    }
-
+  if (isLoading) {
     return (
-        <div className="min-h-screen bg-white dark:bg-gray-900" suppressHydrationWarning>
-            <Header />
-            <div className="container mx-auto px-4 py-8">
-                <Link href="/shop" className="inline-flex items-center text-blue-600 dark:text-blue-400 hover:underline mb-6">
-                    <ArrowLeft className="w-4 h-4 mr-2" />
-                    Back to Shop
-                </Link>
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                    <div className="space-y-4">
-                        <div 
-                            className="bg-gray-100 dark:bg-gray-800 rounded-lg p-4 h-96 flex items-center justify-center relative overflow-hidden cursor-zoom-in group"
-                            onClick={() => !imageError[selectedImage] && images.length > 0 && setIsZoomed(true)}
-                        >
-                            {images.length > 0 && !imageError[selectedImage] ? (
-                                <img 
-                                    src={images[selectedImage]} 
-                                    alt={product.name}
-                                    className="max-h-full max-w-full object-contain transition-all duration-300 group-hover:scale-105"
-                                    onError={() => handleImageError(selectedImage)}
-                                    crossOrigin="anonymous"
-                                />
-                            ) : (
-                                <div className="text-center text-gray-400 dark:text-gray-500">
-                                    <div className="text-6xl mb-3">📦</div>
-                                    <p className="text-lg font-medium">No Image Available</p>
-                                    <p className="text-sm mt-1">Product image will be added soon</p>
-                                </div>
-                            )}
-                            {hasDiscount && (
-                                <div className="absolute top-4 left-4 bg-red-500 text-white px-3 py-1 rounded-full text-sm font-bold">
-                                    -{discountPercent}% OFF
-                                </div>
-                            )}
-                            {!imageError[selectedImage] && images.length > 0 && (
-                                <div className="absolute bottom-4 right-4 bg-black/50 text-white px-2 py-1 rounded text-xs opacity-0 group-hover:opacity-100 transition-opacity">
-                                    Click to zoom
-                                </div>
-                            )}
-                        </div>
-                        {images.length > 1 && (
-                            <div className="flex gap-2 overflow-x-auto pb-2">
-                                {images.map((url, index) => (
-                                    <button
-                                        key={index}
-                                        onClick={() => setSelectedImage(index)}
-                                        className={`flex-shrink-0 w-20 h-20 rounded-lg overflow-hidden border-2 transition-all ${
-                                            selectedImage === index 
-                                                ? 'border-blue-500 scale-105' 
-                                                : 'border-gray-200 dark:border-gray-700 hover:border-gray-400'
-                                        }`}
-                                    >
-                                        {!imageError[index] ? (
-                                            <img 
-                                                src={url} 
-                                                alt="" 
-                                                className="w-full h-full object-cover"
-                                                onError={() => handleImageError(index)}
-                                                crossOrigin="anonymous"
-                                                loading="lazy"
-                                            />
-                                        ) : (
-                                            <div className="w-full h-full flex items-center justify-center bg-gray-200 dark:bg-gray-700 text-gray-400 text-2xl">
-                                                📷
-                                            </div>
-                                        )}
-                                    </button>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-                    
-                    {/* Image Zoom Modal */}
-                    {isZoomed && (
-                        <div 
-                            className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
-                            onClick={() => setIsZoomed(false)}
-                        >
-                            <button 
-                                className="absolute top-4 right-4 text-white text-3xl hover:text-gray-300"
-                                onClick={() => setIsZoomed(false)}
-                            >
-                                ×
-                            </button>
-                            <img 
-                                src={images[selectedImage]} 
-                                alt={product.name}
-                                className="max-h-full max-w-full object-contain"
-                                onClick={(e) => e.stopPropagation()}
-                            />
-                        </div>
-                    )}
-
-                    <div className="space-y-6">
-                        <div>
-                            <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">{product.name}</h1>
-                            <div className="flex items-center gap-4 mb-4">
-                                <div className="flex items-center">
-                                    {[...Array(5)].map((_, i) => (
-                                        <Star 
-                                            key={i} 
-                                            className={`w-5 h-5 ${i < (product.rating || 4) ? 'text-yellow-400 fill-current' : 'text-gray-300'}`} 
-                                        />
-                                    ))}
-                                    <span className="ml-2 text-gray-600 dark:text-gray-400">({product.reviewCount || 0} reviews)</span>
-                                </div>
-                                {stock > 0 ? (
-                                    <Chip color="success" variant="flat">In Stock</Chip>
-                                ) : (
-                                    <Chip color="danger" variant="flat">Out of Stock</Chip>
-                                )}
-                            </div>
-                        </div>
-
-                        <div className="flex items-center gap-4">
-                            <span className="text-3xl font-bold text-gray-900 dark:text-gray-100">
-                                Rs. {displayPrice.toLocaleString()}
-                            </span>
-                            {hasDiscount && (
-                                <>
-                                    <span className="text-xl text-gray-500 line-through">
-                                        Rs. {product.price.toLocaleString()}
-                                    </span>
-                                    <Chip color="danger" variant="flat">-{discountPercent}% OFF</Chip>
-                                </>
-                            )}
-                        </div>
-
-                        <p className="text-gray-600 dark:text-gray-400 leading-relaxed">{product.description}</p>
-
-                        {stock > 0 && (
-                            <div className="flex items-center gap-4">
-                                <span className="font-medium text-gray-900 dark:text-gray-100">Quantity:</span>
-                                <div className="flex items-center border border-gray-300 dark:border-gray-600 rounded-lg">
-                                    <Button
-                                        size="sm"
-                                        variant="light"
-                                        isIconOnly
-                                        onClick={() => setQuantity(Math.max(1, quantity - 1))}
-                                        disabled={quantity <= 1}
-                                    >
-                                        <Minus className="w-4 h-4" />
-                                    </Button>
-                                    <span className="px-4 py-2 font-medium">{quantity}</span>
-                                    <Button
-                                        size="sm"
-                                        variant="light"
-                                        isIconOnly
-                                        onClick={() => setQuantity(Math.min(stock, quantity + 1))}
-                                        disabled={quantity >= stock}
-                                    >
-                                        <Plus className="w-4 h-4" />
-                                    </Button>
-                                </div>
-                                <span className="text-sm text-gray-500">({stock} available)</span>
-                            </div>
-                        )}
-
-                        <div className="flex gap-4">
-                            <Button
-                                color="primary"
-                                size="lg"
-                                className="flex-1"
-                                startContent={<ShoppingCart className="w-5 h-5" />}
-                                onClick={handleAddToCart}
-                                isLoading={isAdding}
-                                isDisabled={stock === 0 || quantity > stock}
-                            >
-                                {stock === 0 ? "Out of Stock" : isAdding ? "Adding..." : "Add to Cart"}
-                            </Button>
-                            <Button
-                                variant="bordered"
-                                size="lg"
-                                isIconOnly
-                                onClick={() => {
-                                    if (!product) return;
-                                    toggleItem({
-                                        id: product.id,
-                                        name: product.name,
-                                        price: Number(product.price) || 0,
-                                        imageURL: images[0] || product.imageURL || "",
-                                    });
-                                    toast.success(isLiked ? "Removed from wishlist" : "Added to wishlist");
-                                }}
-                                className="hover:bg-red-50 dark:hover:bg-red-900/20"
-                            >
-                                <Heart className={`w-5 h-5 transition-colors ${isLiked ? 'text-red-500 fill-current' : 'text-gray-500'}`} />
-                            </Button>
-                            <Button
-                                variant="bordered"
-                                size="lg"
-                                isIconOnly
-                                onClick={handleShare}
-                                className="hover:bg-blue-50 dark:hover:bg-blue-900/20"
-                            >
-                                <Share2 className="w-5 h-5" />
-                            </Button>
-                        </div>
-
-                        <Tabs aria-label="Product details" className="w-full">
-                            <Tab key="details" title="Details">
-                                <div className="space-y-3 pt-4">
-                                    <div className="grid grid-cols-2 gap-4">
-                                        <div>
-                                            <p className="text-sm text-gray-500 dark:text-gray-400">Category</p>
-                                            <p className="font-medium">{product.categoryName || 'Uncategorized'}</p>
-                                        </div>
-                                        <div>
-                                            <p className="text-sm text-gray-500 dark:text-gray-400">Brand</p>
-                                            <p className="font-medium">{product.brandName || 'Generic'}</p>
-                                        </div>
-                                        <div>
-                                            <p className="text-sm text-gray-500 dark:text-gray-400">SKU</p>
-                                            <p className="font-medium font-mono text-sm">{product.id}</p>
-                                        </div>
-                                        <div>
-                                            <p className="text-sm text-gray-500 dark:text-gray-400">Availability</p>
-                                            <p className={`font-medium ${stock > 0 ? 'text-green-600' : 'text-red-600'}`}>
-                                                {product.stock > 0 ? `${product.stock} in stock` : 'Out of stock'}
-                                            </p>
-                                        </div>
-                                    </div>
-                                    {product.features && (
-                                        <div>
-                                            <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">Features</p>
-                                            <ul className="list-disc list-inside space-y-1 text-sm">
-                                                {product.features.map((feature, index) => (
-                                                    <li key={index}>{feature}</li>
-                                                ))}
-                                            </ul>
-                                        </div>
-                                    )}
-                                </div>
-                            </Tab>
-                            <Tab key="shipping" title="Shipping">
-                                <div className="pt-4 space-y-3">
-                                    <div className="flex items-center justify-between">
-                                        <span>Standard Delivery</span>
-                                        <span className="text-green-600 font-medium">Free</span>
-                                    </div>
-                                    <div className="flex items-center justify-between">
-                                        <span>Express Delivery</span>
-                                        <span>Rs. 200</span>
-                                    </div>
-                                    <p className="text-sm text-gray-600 dark:text-gray-400">
-                                        Orders placed before 2 PM are shipped the same day.
-                                    </p>
-                                </div>
-                            </Tab>
-                            <Tab key="reviews" title={`Reviews (${product.reviewCount || productReviews.length || 0})`}>
-                                <div className="pt-4">
-                                    {productReviews.length > 0 ? (
-                                        <ProductReviews
-                                            reviews={productReviews}
-                                            overallRating={product.rating}
-                                            totalReviews={product.reviewCount || productReviews.length}
-                                        />
-                                    ) : (
-                                        <div className="text-center">
-                                            <p className="text-gray-600 dark:text-gray-400">No reviews yet</p>
-                                            <p className="text-sm text-gray-500 mt-2">Be the first to review this product!</p>
-                                        </div>
-                                    )}
-                                </div>
-                            </Tab>
-                        </Tabs>
-                    </div>
-                </div>
-            </div>
+      <div className="min-h-screen bg-white dark:bg-gray-900">
+        <Header />
+        <div className="flex justify-center items-center min-h-[60vh]">
+          <LoadingSpinner size="lg" />
         </div>
+      </div>
     );
+  }
+
+  if (error || !product) {
+    return (
+      <div className="min-h-screen bg-white dark:bg-gray-900">
+        <Header />
+        <div className="container mx-auto px-4 py-16 text-center">
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+            {error ? "Error Loading Product" : "Product Not Found"}
+          </h1>
+          <p className="text-gray-600 dark:text-gray-400 mb-6">
+            This product may have been removed or does not exist.
+          </p>
+          <div className="flex gap-4 justify-center">
+            <Button onClick={() => router.back()} variant="bordered">
+              Go Back
+            </Button>
+            <Button as={Link} href="/shop" color="primary">
+              Browse Products
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const images =
+    Array.isArray(product.imageURLs) && product.imageURLs.length
+      ? product.imageURLs
+      : [productImage(product)];
+  const priceSource = variant?.price ? { ...product, price: variant.price, salePrice: variant.salePrice ?? product.salePrice } : product;
+  const displayPrice = effectivePrice(priceSource);
+  const onSale = hasSale(priceSource);
+  const discountPercent = onSale
+    ? Math.round(((Number(priceSource.price) - displayPrice) / Number(priceSource.price)) * 100)
+    : 0;
+  const stock =
+    variant?.stock != null ? Number(variant.stock) || 0 : Number(product.stock) || 0;
+  const rating = ratingSummary(reviews, product);
+  const delivery = deliveryFor(displayPrice * quantity, settings);
+  const variantSku = variantSkuFor(product, size, color);
+  const needsSize = sizes.length > 0 && !size;
+  const needsColor = colors.length > 0 && !color;
+
+  const addToCart = () => {
+    if (needsSize || needsColor) {
+      toast.error(
+        `Please select ${[needsSize && "size", needsColor && "colour"].filter(Boolean).join(" and ")}`
+      );
+      return false;
+    }
+    if (stock <= 0) {
+      toast.error("This item is out of stock");
+      return false;
+    }
+    addItem({
+      id: product.id,
+      name: product.name,
+      price: Number(priceSource.price) || 0,
+      salePrice: onSale ? Number(priceSource.salePrice) : null,
+      qty: Math.min(quantity, stock),
+      image: images[0] || PLACEHOLDER_IMAGE,
+      size,
+      color,
+      variantSku,
+      sizes,
+      colors,
+      stock,
+      categoryId: product.categoryId || null,
+      hasVariants: Array.isArray(product.variants) && product.variants.length > 0,
+    });
+    return true;
+  };
+
+  const whatsappOrder = whatsappLink(
+    settings,
+    `Namaste ${settings.shopName}, I want to order:\n- ${product.name}${size ? ` (Size: ${size})` : ""}${color ? ` (Colour: ${color})` : ""} x${quantity} — ${formatRs(displayPrice * quantity)}\n${typeof window !== "undefined" ? window.location.href : ""}`
+  );
+
+  const optionPicker = (label, options, value, onPick) =>
+    options.length > 0 && (
+      <div>
+        <p className="font-medium text-gray-900 dark:text-gray-100 mb-2">
+          {label}
+          {value && <span className="text-gray-500 font-normal">: {value}</span>}
+        </p>
+        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={label}>
+          {options.map((option) => {
+            const optionVariant = findVariant(
+              product,
+              label === "Size" ? option : size,
+              label === "Colour" ? option : color
+            );
+            const optionOut =
+              optionVariant?.stock != null && Number(optionVariant.stock) <= 0;
+            return (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                aria-checked={value === option}
+                disabled={optionOut}
+                onClick={() => onPick(option)}
+                className={`min-w-11 px-3 py-2 rounded-lg border-2 text-sm font-medium transition-colors disabled:opacity-40 disabled:line-through ${
+                  value === option
+                    ? "border-blue-600 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300"
+                    : "border-gray-300 dark:border-gray-600 hover:border-gray-400"
+                }`}
+              >
+                {option}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+
+  return (
+    <div className="min-h-screen bg-white dark:bg-gray-900" suppressHydrationWarning>
+      <Header />
+      <div className="container mx-auto px-4 py-8 pb-28 md:pb-8">
+        <Link
+          href="/shop"
+          className="inline-flex items-center text-blue-600 dark:text-blue-400 hover:underline mb-6"
+        >
+          <ArrowLeft className="w-4 h-4 mr-2" />
+          Back to Shop
+        </Link>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+          <div className="space-y-4">
+            <div
+              className="bg-gray-100 dark:bg-gray-800 rounded-lg p-4 h-96 flex items-center justify-center relative overflow-hidden cursor-zoom-in"
+              onClick={() => setIsZoomed(true)}
+            >
+              <img
+                src={imageError[selectedImage] ? PLACEHOLDER_IMAGE : images[selectedImage]}
+                alt={product.name}
+                className="max-h-full max-w-full object-contain"
+                onError={() =>
+                  setImageError((prev) => ({ ...prev, [selectedImage]: true }))
+                }
+              />
+              {onSale && (
+                <span className="absolute top-4 left-4 bg-red-500 text-white px-3 py-1 rounded-full text-sm font-bold">
+                  -{discountPercent}% OFF
+                </span>
+              )}
+            </div>
+            {images.length > 1 && (
+              <div className="flex gap-2 overflow-x-auto pb-2">
+                {images.map((url, index) => (
+                  <button
+                    key={`${url}-${index}`}
+                    type="button"
+                    onClick={() => setSelectedImage(index)}
+                    aria-label={`View image ${index + 1}`}
+                    className={`shrink-0 w-20 h-20 rounded-lg overflow-hidden border-2 ${
+                      selectedImage === index
+                        ? "border-blue-500"
+                        : "border-gray-200 dark:border-gray-700"
+                    }`}
+                  >
+                    <img
+                      src={imageError[index] ? PLACEHOLDER_IMAGE : url}
+                      alt=""
+                      className="w-full h-full object-cover"
+                      loading="lazy"
+                      onError={() =>
+                        setImageError((prev) => ({ ...prev, [index]: true }))
+                      }
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {isZoomed && (
+            <div
+              className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
+              onClick={() => setIsZoomed(false)}
+              role="dialog"
+              aria-label="Product image zoom"
+            >
+              <button
+                type="button"
+                className="absolute top-4 right-4 text-white text-3xl"
+                onClick={() => setIsZoomed(false)}
+                aria-label="Close zoom"
+              >
+                ×
+              </button>
+              <img
+                src={imageError[selectedImage] ? PLACEHOLDER_IMAGE : images[selectedImage]}
+                alt={product.name}
+                className="max-h-full max-w-full object-contain"
+                onClick={(e) => e.stopPropagation()}
+              />
+            </div>
+          )}
+
+          <div className="space-y-6">
+            <div>
+              <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+                {product.name}
+              </h1>
+              <div className="flex items-center flex-wrap gap-4">
+                {rating ? (
+                  <Rating rating={rating.average} ratingCount={rating.count} />
+                ) : (
+                  <span className="text-sm text-gray-500">No reviews yet</span>
+                )}
+                <Chip color={stock > 0 ? "success" : "danger"} variant="flat">
+                  {stock > 0 ? `In Stock (${stock})` : "Out of Stock"}
+                </Chip>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-4">
+              <span className="text-3xl font-bold text-gray-900 dark:text-gray-100">
+                {formatRs(displayPrice)}
+              </span>
+              {onSale && (
+                <>
+                  <span className="text-xl text-gray-500 line-through">
+                    {formatRs(priceSource.price)}
+                  </span>
+                  <Chip color="danger" variant="flat">
+                    -{discountPercent}% OFF
+                  </Chip>
+                </>
+              )}
+            </div>
+
+            {product.description && (
+              <p className="text-gray-600 dark:text-gray-400 leading-relaxed">
+                {product.description}
+              </p>
+            )}
+
+            {optionPicker("Size", sizes, size, setSize)}
+            {optionPicker("Colour", colors, color, setColor)}
+
+            {stock > 0 && (
+              <div className="flex items-center gap-4">
+                <span className="font-medium text-gray-900 dark:text-gray-100">Quantity:</span>
+                <div className="flex items-center border border-gray-300 dark:border-gray-600 rounded-lg">
+                  <Button
+                    size="sm"
+                    variant="light"
+                    isIconOnly
+                    aria-label="Decrease quantity"
+                    onClick={() => setQuantity(Math.max(1, quantity - 1))}
+                    isDisabled={quantity <= 1}
+                  >
+                    <Minus className="w-4 h-4" />
+                  </Button>
+                  <span className="px-4 py-2 font-medium">{quantity}</span>
+                  <Button
+                    size="sm"
+                    variant="light"
+                    isIconOnly
+                    aria-label="Increase quantity"
+                    onClick={() => setQuantity(Math.min(stock, quantity + 1))}
+                    isDisabled={quantity >= stock}
+                  >
+                    <Plus className="w-4 h-4" />
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-3">
+              <Button
+                color="primary"
+                size="lg"
+                className="flex-1 min-w-40"
+                startContent={<ShoppingCart className="w-5 h-5" />}
+                onClick={() => addToCart() && toast.success("Added to cart!")}
+                isDisabled={stock <= 0}
+              >
+                {stock <= 0 ? "Out of Stock" : "Add to Cart"}
+              </Button>
+              <Button
+                size="lg"
+                className="flex-1 min-w-40 bg-green-600 text-white hover:bg-green-700"
+                onClick={() => addToCart() && router.push("/checkout")}
+                isDisabled={stock <= 0}
+              >
+                Buy Now
+              </Button>
+              <Button
+                variant="bordered"
+                size="lg"
+                isIconOnly
+                aria-label={isLiked ? "Remove from wishlist" : "Add to wishlist"}
+                onClick={() => {
+                  toggleWishlist({
+                    id: product.id,
+                    name: product.name,
+                    price: Number(product.price) || 0,
+                    salePrice: hasSale(product) ? Number(product.salePrice) : null,
+                    imageURL: images[0] || PLACEHOLDER_IMAGE,
+                    categoryId: product.categoryId,
+                    sizes,
+                    colors,
+                    stock,
+                    sku: product.sku || null,
+                    hasVariants: Array.isArray(product.variants) && product.variants.length > 0,
+                  });
+                  toast.success(isLiked ? "Removed from wishlist" : "Added to wishlist");
+                }}
+              >
+                <Heart
+                  className={`w-5 h-5 ${isLiked ? "text-red-500 fill-current" : "text-gray-500"}`}
+                />
+              </Button>
+              <Button
+                variant="bordered"
+                size="lg"
+                isIconOnly
+                aria-label="Copy product link"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(window.location.href);
+                    toast.success("Link copied!");
+                  } catch {}
+                }}
+              >
+                <Share2 className="w-5 h-5" />
+              </Button>
+            </div>
+
+            {whatsappOrder && (
+              <Button
+                as="a"
+                href={whatsappOrder}
+                target="_blank"
+                rel="noreferrer"
+                size="lg"
+                variant="bordered"
+                className="w-full border-green-600 text-green-700 dark:text-green-400"
+                startContent={<MessageCircle className="w-5 h-5" />}
+              >
+                Order on WhatsApp
+              </Button>
+            )}
+
+            <div className="bg-gray-50 dark:bg-gray-800 rounded-xl p-4 space-y-2 text-sm">
+              <p className="flex items-center gap-2 text-gray-700 dark:text-gray-300">
+                <Truck className="w-4 h-4" />
+                Delivery:{" "}
+                <strong>{delivery.fee ? formatRs(delivery.fee) : "Free"}</strong>
+                {delivery.threshold > 0 &&
+                  (delivery.isFree
+                    ? " (free-delivery threshold reached)"
+                    : ` — free above ${formatRs(delivery.threshold)}`)}
+              </p>
+              <p className="text-gray-600 dark:text-gray-400">
+                Pay with Cash on Delivery, eSewa, FonePay or Khalti QR at checkout.{" "}
+                <Link href="/shipping" className="text-blue-600 hover:underline">
+                  Delivery info
+                </Link>{" "}
+                ·{" "}
+                <Link href="/returns" className="text-blue-600 hover:underline">
+                  Exchange / returns
+                </Link>
+              </p>
+            </div>
+
+            <Tabs aria-label="Product details" className="w-full">
+              <Tab key="details" title="Details">
+                <div className="grid grid-cols-2 gap-4 pt-4">
+                  <div>
+                    <p className="text-sm text-gray-500">Category</p>
+                    <p className="font-medium">{product.categoryName || "—"}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-500">Brand</p>
+                    <p className="font-medium">{product.brandName || product.brand || "—"}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-500">SKU</p>
+                    <p className="font-medium font-mono text-sm">{variantSku}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-500">Availability</p>
+                    <p className={`font-medium ${stock > 0 ? "text-green-600" : "text-red-600"}`}>
+                      {stock > 0 ? `${stock} in stock` : "Out of stock"}
+                    </p>
+                  </div>
+                  {(sizes.length > 0 || colors.length > 0) && (
+                    <div className="col-span-2">
+                      <p className="text-sm text-gray-500">Options</p>
+                      <p className="font-medium">
+                        {[sizes.length && `Sizes: ${sizes.join(", ")}`, colors.length && `Colours: ${colors.join(", ")}`]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </Tab>
+              <Tab key="shipping" title="Shipping">
+                <div className="pt-4 space-y-3 text-gray-700 dark:text-gray-300">
+                  <div className="flex items-center justify-between">
+                    <span>Delivery charge</span>
+                    <span className="font-medium">
+                      {delivery.fee ? formatRs(delivery.fee) : "Free"}
+                    </span>
+                  </div>
+                  {delivery.threshold > 0 && (
+                    <div className="flex items-center justify-between">
+                      <span>Free delivery above</span>
+                      <span className="font-medium">{formatRs(delivery.threshold)}</span>
+                    </div>
+                  )}
+                  <p className="text-sm text-gray-600 dark:text-gray-400">
+                    Cash on Delivery available. See{" "}
+                    <Link href="/shipping" className="text-blue-600 hover:underline">
+                      shipping page
+                    </Link>{" "}
+                    for details.
+                  </p>
+                </div>
+              </Tab>
+              <Tab key="reviews" title={`Reviews (${reviews.length})`}>
+                <div className="pt-4">
+                  <ProductReviews reviews={reviews} />
+                  <ReviewForm product={product} />
+                </div>
+              </Tab>
+            </Tabs>
+          </div>
+        </div>
+
+        {related.length > 0 && (
+          <section className="mt-16">
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-6">
+              You May Also Like
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+              {related.map((item) => (
+                <ProductCard key={item.id} product={item} />
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+
+      {/* Sticky mobile buy bar */}
+      <div className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-700 px-4 py-3 flex items-center gap-3 shadow-[0_-4px_16px_rgba(0,0,0,0.08)]">
+        <div className="min-w-0">
+          <p className="font-bold text-gray-900 dark:text-gray-100 leading-tight">
+            {formatRs(displayPrice)}
+          </p>
+          {onSale && (
+            <p className="text-xs text-gray-400 line-through leading-tight">
+              {formatRs(priceSource.price)}
+            </p>
+          )}
+        </div>
+        <Button
+          color="primary"
+          className="flex-1"
+          isDisabled={stock <= 0}
+          onClick={() => addToCart() && toast.success("Added to cart!")}
+        >
+          Add to Cart
+        </Button>
+        <Button
+          className="flex-1 bg-green-600 text-white"
+          isDisabled={stock <= 0}
+          onClick={() => addToCart() && router.push("/checkout")}
+        >
+          Buy Now
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 export default function ProductPage() {
-    return <ProductContent />;
+  return <ProductContent />;
 }

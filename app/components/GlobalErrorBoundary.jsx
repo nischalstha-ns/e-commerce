@@ -28,7 +28,7 @@ class GlobalErrorBoundary extends Component {
             <CardBody className="text-center space-y-4">
               <AlertTriangle className="w-16 h-16 text-red-500 mx-auto" />
               <h2 className="text-xl font-bold">Something went wrong</h2>
-              <p className="text-gray-600">We're sorry, but something unexpected happened.</p>
+              <p className="text-gray-600">We&apos;re sorry, but something unexpected happened.</p>
               <Button
                 color="primary"
                 onClick={() => window.location.reload()}

@@ -23,7 +23,7 @@ export default function UpgradePrompt({ feature, children }: UpgradePromptProps)
           {feature.charAt(0).toUpperCase() + feature.slice(1)} Limit Reached
         </h3>
         <p className="text-yellow-700 mb-4">
-          You've reached your plan limit of {limit} {feature}. 
+          You&apos;ve reached your plan limit of {limit} {feature}. 
           Current usage: {usage}/{limit}
         </p>
         <button

@@ -1,41 +1,95 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createOrderCheckoutSession } from "@/lib/saas/stripe-real";
 import { getAdminDb, verifyRequestToken } from "@/lib/saas/firebase-admin";
-import { priceItems } from "@/lib/saas/pricing";
+import { priceItems, normalizeNepalPhone, round2 } from "@/lib/saas/pricing";
+import { getShopSettings, computeDeliveryFee } from "@/lib/shop/settings";
+import { validateCoupon, normalizeCouponCode } from "@/lib/shop/coupons";
+import { rateLimit, clientIp, readCappedJson } from "@/lib/security/rateLimit";
 
+// Stripe card checkout. Guest or signed-in: a pending order is always
+// created server-side and bound to the session; the webhook verifies
+// amount + owner before marking paid and decrementing stock.
+// Client `metadata` is IGNORED entirely (orderId spoofing fix, kept).
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    // Client `metadata` is IGNORED entirely — it previously let a guest inject
-    // another order's orderId so the webhook marked that order paid.
-    const { items, customerEmail, customerInfo } = body || {};
-    if (!customerEmail || typeof customerEmail !== "string")
-      return NextResponse.json({ error: "Customer email is required" }, { status: 400 });
-    const uid = await verifyRequestToken(request).catch(() => null);
+    if (!rateLimit(`checkout:${clientIp(request.headers)}`, 10))
+      return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+    const body: any = await readCappedJson(request, 32768);
+    if (!body || typeof body !== "object")
+      return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+    const { items, customerInfo } = body;
+    const customerEmail = String(body.customerEmail || customerInfo?.email || "").trim();
+    if (!customerEmail || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(customerEmail))
+      return NextResponse.json({ error: "A valid customer email is required" }, { status: 400 });
+    const phone = customerInfo?.phone ? normalizeNepalPhone(customerInfo.phone) : null;
+    if (customerInfo?.phone && !phone)
+      return NextResponse.json({ error: "Enter a valid Nepal mobile number (98XXXXXXXX)" }, { status: 400 });
+
+    const uid = await verifyRequestToken(request).catch(() => null); // optional
     const db = await getAdminDb();
-    const { pricedItems, total } = await priceItems(db, items);
-    // Bind a server-created pending order to this session (signed-in users).
-    let orderId = "";
-    if (uid) {
-      const now = new Date().toISOString();
-      const ref = await db.collection("orders").add({
-        userId: uid, items: pricedItems, total, totalAmount: total,
-        customerInfo: { name: String(customerInfo?.name||"").slice(0,120), email: customerEmail.slice(0,160),
-          phone: String(customerInfo?.phone||"").slice(0,40), address: String(customerInfo?.address||"").slice(0,400) },
-        customerEmail, paymentMethod: "stripe", paymentStatus: "pending", status: "pending",
-        timestampCreate: now, updatedAt: now,
-      });
-      orderId = ref.id;
+    const settings = await getShopSettings(db);
+    if (!settings.enabledPaymentMethods.includes("stripe"))
+      return NextResponse.json({ error: "Card payment is not available" }, { status: 400 });
+
+    const { pricedItems, subtotal } = await priceItems(db, items); // incl. stock check
+    let discount = 0;
+    const couponCode = normalizeCouponCode(body.couponCode || body.coupon);
+    if (couponCode) {
+      const coupon = await validateCoupon(db, couponCode, subtotal);
+      if (!coupon.valid)
+        return NextResponse.json({ error: coupon.reason || "Coupon not valid" }, { status: 400 });
+      discount = coupon.discount;
     }
-    const url = await createOrderCheckoutSession(pricedItems, customerEmail, {
-      ...(uid ? { userId: uid } : {}),
-      ...(orderId ? { orderId, expectedAmount: String(Math.round(total * 100)) } : {}),
-      itemCount: String(pricedItems.length),
+    const deliveryFee = computeDeliveryFee(subtotal - discount, settings);
+    const total = round2(subtotal - discount + deliveryFee);
+
+    const now = new Date().toISOString();
+    const ref = await db.collection("orders").add({
+      userId: uid || null, guest: !uid, items: pricedItems,
+      subtotal, discount, deliveryFee,
+      ...(couponCode ? { couponCode } : {}),
+      total, totalAmount: total,
+      customerInfo: {
+        name: String(customerInfo?.name || "").slice(0, 120),
+        email: customerEmail.slice(0, 160),
+        phone: phone || "",
+        address: String(customerInfo?.address || "").slice(0, 400),
+        district: String(customerInfo?.district || "").slice(0, 80),
+        city: String(customerInfo?.city || "").slice(0, 80),
+        landmark: String(customerInfo?.landmark || "").slice(0, 200),
+      },
+      customerEmail, customerPhone: phone || "",
+      paymentMethod: "stripe", paymentStatus: "pending", status: "pending",
+      stockDecremented: false,
+      timestampCreate: now, updatedAt: now,
     });
-    return NextResponse.json({ url, orderId: orderId || undefined });
+
+    // Charge exactly the server total: discount/delivery as line items.
+    // Stripe rejects negative line items, so a discounted order is charged
+    // as one exact-total line; otherwise items + delivery are itemised.
+    const lineItems = discount > 0
+      ? [{ productId: "order-total", name: `Order total (${pricedItems.length} items, coupon ${couponCode})`, price: total, quantity: 1 }]
+      : [...pricedItems,
+         ...(deliveryFee > 0 ? [{ productId: "delivery", name: "Delivery", price: deliveryFee, quantity: 1 }] : [])];
+    let url: string;
+    try {
+      url = await createOrderCheckoutSession(lineItems, customerEmail, {
+        ...(uid ? { userId: uid } : {}),
+        orderId: ref.id,
+        expectedAmount: String(Math.round(total * 100)),
+        itemCount: String(pricedItems.length),
+      });
+    } catch (e) {
+      await ref.update({ status: "cancelled", paymentStatus: "failed", updatedAt: new Date().toISOString() }).catch(() => {});
+      throw e;
+    }
+    return NextResponse.json({
+      url, orderId: ref.id, id: ref.id,
+      subtotal, discount, deliveryFee, total, paymentMethod: "stripe",
+    });
   } catch (error: any) {
-    console.error("Stripe checkout error:", error?.message || error);
-    const client = /items|cart|available|price/i.test(error?.message || "");
+    const client = /items|cart|available|price|stock|left of|coupon|option/i.test(error?.message || "");
+    if (!client) console.error("Stripe checkout error:", error?.message || error);
     return NextResponse.json(
       { error: client ? error.message : error?.message === "STRIPE_SECRET_KEY is not configured" ? "Payment is not configured" : "Failed to create checkout session" },
       { status: client ? 400 : 500 });

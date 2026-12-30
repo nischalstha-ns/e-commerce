@@ -1,141 +1,143 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Users collection
+    function signedIn() { return request.auth != null; }
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function hasUserDoc() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    function isAdmin() {
+      return signedIn() && hasUserDoc() && userDoc().role in ["admin", "super_admin"];
+    }
+    function isShop() {
+      return signedIn() && hasUserDoc() && userDoc().role == "shop";
+    }
+    function isAdminOrShop() { return isAdmin() || isShop(); }
+
+    // Users: owners manage their own profile but NEVER their role
+    // (role is assigned server-side only, else self-escalation to admin).
     match /users/{userId} {
-      allow read: if request.auth != null && request.auth.uid == userId;
-      // Owners may create/update their own profile, but NEVER their role —
-      // role is assigned server-side only (otherwise any user could make
-      // themselves admin).
-      allow create: if request.auth != null && request.auth.uid == userId
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create: if signedIn() && request.auth.uid == userId
         && (!("role" in request.resource.data) || request.resource.data.role == "customer");
-      allow update: if request.auth != null && request.auth.uid == userId
+      allow update: if signedIn() && request.auth.uid == userId
         && request.resource.data.role == resource.data.role;
-      allow read, write: if request.auth != null && 
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin";
+      allow read, write: if isAdmin();
+    }
+    match /users/{userId}/notifications/{notifId} {
+      allow read, write: if signedIn() && request.auth.uid == userId;
+      allow write: if isAdmin();
+    }
+    match /users/{userId}/wishlist/{wishlistId} {
+      allow read, write: if signedIn() && request.auth.uid == userId;
+    }
+    match /carts/{userId} {
+      allow read, write: if signedIn() && request.auth.uid == userId;
     }
 
-    // Products collection
+    // Catalogue: public read, admin/shop write.
     match /products/{productId} {
       allow read: if true;
-      allow write: if request.auth != null && 
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin" ||
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "shop");
+      allow write: if isAdminOrShop();
     }
-    
-    // Categories collection
     match /categories/{categoryId} {
       allow read: if true;
-      allow write: if request.auth != null && 
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin";
+      allow write: if isAdmin();
     }
-    
-    // Brands collection
     match /brands/{brandId} {
       allow read: if true;
-      allow write: if request.auth != null && 
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin";
+      allow write: if isAdmin();
     }
-    
-    // Settings collection
-    match /settings/{settingId} {
-      allow read: if true;
-      allow write: if request.auth != null && 
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin";
-    }
-    
-    // Orders collection
-    match /orders/{orderId} {
-      // Owner can read their own orders
-      allow read: if request.auth != null && resource.data.userId == request.auth.uid;
-      // Orders are created server-side only (/api/orders, Admin SDK) so
-      // price/status can never be set by the client.
-      allow create: if false;
-      // Admin and shop can read/update all orders
-      allow read, update: if request.auth != null &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin" ||
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "shop");
-      // Only admin can delete orders
-      allow delete: if request.auth != null &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin";
-    }
-    
-    // Reviews collection
-    match /reviews/{reviewId} {
-      allow read: if true;
-      allow write: if request.auth != null && 
-        (resource.data.userId == request.auth.uid ||
-         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin"));
-      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
-    }
-    
-    // Collections
     match /collections/{collectionId} {
       allow read: if true;
-      allow write: if request.auth != null && 
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin";
+      allow write: if isAdmin();
     }
-    
-    // Cart items
-    match /carts/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+    match /homepage/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
-    // Newsletter subscriptions (public write, admin read)
+    // Shop settings (settings/shop: delivery fee, QR images, payment
+    // methods): public read so checkout can show them, admin write.
+    // Never store secrets in this collection.
+    match /settings/{settingId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /shop/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Coupons: public read (storefront offers / preview), admin write.
+    // Discount is always re-validated server-side at order time.
+    match /coupons/{couponId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Reviews: public read; creation goes through POST /api/reviews
+    // (rate-limited, starts pending) and moderation is admin-only.
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Returns: created server-side via POST /api/returns (order id +
+    // phone verified). NOT public-read: requests contain customer
+    // phone/name. Admin/shop read and update status.
+    match /returns/{returnId} {
+      allow create: if false;
+      allow read, update: if isAdminOrShop();
+      allow delete: if isAdmin();
+    }
+
+    // Orders: created server-side only (/api/orders, /api/checkout via
+    // Admin SDK) so price/status/payment can never be set by a client.
+    // Guests track via POST /api/orders/track (order id + phone).
+    match /orders/{orderId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if false;
+      allow read, update: if isAdminOrShop();
+      allow delete: if isAdmin();
+    }
+
     match /newsletter/{docId} {
       allow create: if true;
-      allow read, update, delete: if request.auth != null &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin";
-    }
-
-    // User notifications sub-collection
-    match /users/{userId}/notifications/{notifId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-      allow write: if request.auth != null &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin";
-    }
-
-    // User wishlist sub-collection
-    match /users/{userId}/wishlist/{wishlistId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, update, delete: if isAdmin();
     }
 
     // Tenants (SaaS)
     match /tenants/{tenantId} {
-      allow read: if request.auth != null &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.tenantId == tenantId ||
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "super_admin");
-      allow write: if request.auth != null &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin";
+      allow read: if signedIn() && hasUserDoc() &&
+        (userDoc().tenantId == tenantId || userDoc().role == "super_admin");
+      allow write: if isAdmin();
     }
 
     // POS sales — admin/shop only
     match /sales/{saleId} {
-      allow read, write: if request.auth != null &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ["admin", "shop", "super_admin"];
+      allow read, write: if isAdminOrShop();
     }
 
-    // Shops — admin manages all; shop owners manage their own
+    // Shops — admin manages all; shop owners manage their own.
+    // Public read: legacy shop profile (delivery settings fallback).
     match /shops/{shopId} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ["admin", "super_admin"] ||
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.shopId == shopId);
+      allow read: if true;
+      allow write: if isAdmin() ||
+        (signedIn() && hasUserDoc() && userDoc().shopId == shopId) ||
+        (signedIn() && request.auth.uid == shopId);
+    }
+
+    match /media/{mediaId} {
+      allow read: if true;
+      allow write: if isAdminOrShop();
+    }
+
+    match /pages/{pageId} {
+      allow read: if resource.data.status == "published" || isAdminOrShop();
+      allow write: if isAdminOrShop();
     }
 
     // Deny all other access

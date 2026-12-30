@@ -206,7 +206,7 @@ export default function TwoFactorAuthModal({ isOpen, onClose, user, userProfile 
                                         </div>
                                         <p className="text-sm text-yellow-700">
                                             This is a demo. Use any phone number format and 
-                                            enter <strong>"123456"</strong> as the verification code.
+                                            enter <strong>&quot;123456&quot;</strong> as the verification code.
                                         </p>
                                     </div>
                                 </>
@@ -242,7 +242,7 @@ export default function TwoFactorAuthModal({ isOpen, onClose, user, userProfile 
                                             <p className="text-sm font-medium text-blue-800">Demo Code:</p>
                                         </div>
                                         <p className="text-sm text-blue-700">
-                                            Enter <strong>"123456"</strong> to complete the setup.
+                                            Enter <strong>&quot;123456&quot;</strong> to complete the setup.
                                         </p>
                                     </div>
 
@@ -271,10 +271,10 @@ export default function TwoFactorAuthModal({ isOpen, onClose, user, userProfile 
                                     <div className="bg-green-50 p-4 rounded-lg border border-green-200">
                                         <div className="flex items-center gap-2 mb-2">
                                             <Shield className="w-4 h-4 text-green-600" />
-                                            <p className="text-sm font-medium text-green-800">What's Next:</p>
+                                            <p className="text-sm font-medium text-green-800">What&apos;s Next:</p>
                                         </div>
                                         <ul className="text-xs text-green-700 space-y-1 text-left">
-                                            <li>• You'll receive SMS codes for future logins</li>
+                                            <li>• You&apos;ll receive SMS codes for future logins</li>
                                             <li>• Keep your phone number updated</li>
                                             <li>• You can disable 2FA anytime from settings</li>
                                         </ul>

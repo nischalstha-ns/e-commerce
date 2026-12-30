@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { constructWebhookEvent } from "@/lib/saas/stripe-real";
 import { getAdminDb } from "@/lib/saas/firebase-admin";
+import { decrementStockForOrder } from "@/lib/saas/pricing";
 
 export async function POST(request: NextRequest) {
   const payload = await request.text();
@@ -48,6 +49,7 @@ export async function POST(request: NextRequest) {
             : Math.round(Number(order?.total || 0) * 100) === session.amount_total;
           const ownerOk = !order?.userId || !userId || order.userId === userId;
           if (order && session.payment_status === "paid" && amountOk && ownerOk) {
+            const alreadyPaid = order.paymentStatus === "paid";
             await orderRef.update({
               paymentStatus: "paid",
               paymentIntentId: session.payment_intent,
@@ -55,6 +57,20 @@ export async function POST(request: NextRequest) {
               status: "accepted",
               updatedAt: now,
             });
+            // Stock was only checked (not held) at checkout; decrement
+            // once now that payment is verified. Idempotent on retries.
+            await decrementStockForOrder(db, orderRef, order);
+            if (!alreadyPaid && order.couponCode && !order.couponCounted) {
+              const couponRef = db.collection("coupons").doc(String(order.couponCode).toUpperCase());
+              const couponSnap = await couponRef.get();
+              if (couponSnap.exists) {
+                await couponRef.update({
+                  usedCount: Number(couponSnap.data()?.usedCount || 0) + 1,
+                  updatedAt: now,
+                });
+                await orderRef.update({ couponCounted: true });
+              }
+            }
           } else {
             console.error("Webhook: order/amount verification failed", { orderId });
           }

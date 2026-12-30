@@ -1,619 +1,514 @@
 "use client";
 
-import { createNewProduct, updateProduct } from "@/lib/firestore/products/write";
-import { useCategories } from "@/lib/firestore/categories/read";
-import { useBrands } from "@/lib/firestore/brands/read";
-import { Button, Select, SelectItem, Textarea, Chip } from "@heroui/react";
-import { useState, useEffect } from "react";
-import { X, Plus } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { X, Plus, Upload, Trash2, ChevronLeft, ChevronRight, Star, Wand2, Save } from "lucide-react";
 import toast from "react-hot-toast";
-import QuickAddCategory from "./QuickAddCategory";
-import QuickAddBrand from "./QuickAddBrand";
+import { collection, addDoc, serverTimestamp } from "firebase/firestore";
+import { db } from "@/lib/firestore/firebase";
+import {
+  createNewProduct,
+  updateProduct,
+  generateSkuBase,
+  variantSku,
+} from "@/lib/firestore/products/write";
+import { inputCls, labelCls, fmtRs } from "./shared";
 
-const predefinedSizes = ["M", "L", "XL", "2XL", "3XL", "4XL", "5XL", "6XL", "16", "18", "20", "22", "24", "26", "28", "30", "32", "34", "36", "38"];
-const predefinedColors = ["Red", "Blue", "Green", "Yellow", "Black", "White", "Gray", "Pink", "Purple", "Orange", "Brown", "Navy", "Beige", "Maroon"];
+const PRESET_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "Free Size", "28", "30", "32", "34", "36", "38", "40"];
+const PRESET_COLORS = ["Red", "Blue", "Green", "Yellow", "Black", "White", "Gray", "Pink", "Purple", "Orange", "Brown", "Navy", "Beige", "Maroon", "Cream"];
+const DRAFT_KEY = "admin-product-draft-v1";
+const LAST_KEY = "admin-product-last-v1";
 
-export default function ProductForm({ productToEdit = null, onSuccess }) {
-    const [data, setData] = useState(null);
-    const [images, setImages] = useState([]);
-    const [isLoading, setIsLoading] = useState(false);
-    const [selectedSizes, setSelectedSizes] = useState([]);
-    const [selectedColors, setSelectedColors] = useState([]);
-    const [customSize, setCustomSize] = useState("");
-    const [customColor, setCustomColor] = useState("");
-    const [showCategoryModal, setShowCategoryModal] = useState(false);
-    const [showBrandModal, setShowBrandModal] = useState(false);
-    const [useLocalStorage, setUseLocalStorage] = useState(true);
-    
-    const { data: categories } = useCategories();
-    const { data: brands } = useBrands();
+const emptyForm = (last = {}) => ({
+  name: "", nameNe: "", sku: "", price: "", salePrice: "", costPrice: "",
+  supplier: last.supplier || "", stock: "", categoryId: last.categoryId || "",
+  brandId: last.brandId || "", description: "", tags: "", status: "active",
+  featured: false, sizes: [], colors: [],
+});
 
-    useEffect(() => {
-        if (productToEdit) {
-            setData(productToEdit);
-            setSelectedSizes(productToEdit.sizes || []);
-            setSelectedColors(productToEdit.colors || []);
-        } else {
-            // Set default status for new products
-            setData({ status: "active" });
-        }
-    }, [productToEdit]);
+function fromProduct(p) {
+  return {
+    name: p.name || "", nameNe: p.nameNe || "", sku: p.sku || "",
+    price: p.price ?? "", salePrice: p.salePrice ?? "", costPrice: p.costPrice ?? "",
+    supplier: p.supplier || "", stock: p.stock ?? "",
+    categoryId: p.categoryId || "", brandId: p.brandId || "",
+    description: p.description || "", tags: (p.tags || []).join(", "),
+    status: p.status || "active", featured: Boolean(p.featured),
+    sizes: p.sizes || [], colors: p.colors || [],
+  };
+}
 
-    const handleData = (key, value) => {
-        setData((preData) => ({
-            ...(preData ?? {}),
-            [key]: value,
-        }));
-    };
+/**
+ * Rich live product form: multi-image upload/URL with reorder + main image,
+ * size/color pickers, variant matrix (per-variant stock/price/SKU),
+ * auto-SKU with uniqueness hint, cost/supplier/margin, draft autosave
+ * (new products), save & add another (remembers category/brand/supplier).
+ */
+export default function ProductForm({ product, categories = [], brands = [], existingSkus = [], onClose, onSaved }) {
+  const isEdit = Boolean(product?.id);
+  const [form, setForm] = useState(() => {
+    if (product) return fromProduct(product);
+    try {
+      return emptyForm(JSON.parse(localStorage.getItem(LAST_KEY) || "{}"));
+    } catch {
+      return emptyForm();
+    }
+  });
+  const [images, setImages] = useState(() =>
+    (product?.imageURLs?.length ? product.imageURLs : product?.imageURL ? [product.imageURL] : [])
+      .map((url) => ({ url }))
+  );
+  const [imageUrl, setImageUrl] = useState("");
+  const [variants, setVariants] = useState(() => product?.variants || []);
+  const [customSize, setCustomSize] = useState("");
+  const [customColor, setCustomColor] = useState("");
+  const [quickCat, setQuickCat] = useState("");
+  const [quickBrand, setQuickBrand] = useState("");
+  const [bulkStock, setBulkStock] = useState("");
+  const [bulkPrice, setBulkPrice] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const fileRef = useRef(null);
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
-    const addSize = (size) => {
-        if (size && !selectedSizes.includes(size)) {
-            setSelectedSizes([...selectedSizes, size]);
-        }
-    };
-
-    const removeSize = (sizeToRemove) => {
-        setSelectedSizes(selectedSizes.filter(size => size !== sizeToRemove));
-    };
-
-    const addCustomSize = () => {
-        if (customSize.trim() && !selectedSizes.includes(customSize.trim())) {
-            setSelectedSizes([...selectedSizes, customSize.trim()]);
-            setCustomSize("");
-        }
-    };
-
-    const addColor = (color) => {
-        if (color && !selectedColors.includes(color)) {
-            setSelectedColors([...selectedColors, color]);
-        }
-    };
-
-    const removeColor = (colorToRemove) => {
-        setSelectedColors(selectedColors.filter(color => color !== colorToRemove));
-    };
-
-    const addCustomColor = () => {
-        if (customColor.trim() && !selectedColors.includes(customColor.trim())) {
-            setSelectedColors([...selectedColors, customColor.trim()]);
-            setCustomColor("");
-        }
-    };
-
-    const handleSubmit = async () => {
-        setIsLoading(true);
-        
-        // Validate required fields
-        if (!data?.name) {
-            toast.error("Product name is required");
-            setIsLoading(false);
-            return;
-        }
-        if (!data?.price) {
-            toast.error("Product price is required");
-            setIsLoading(false);
-            return;
-        }
-        if (!data?.categoryId) {
-            toast.error("Product category is required");
-            setIsLoading(false);
-            return;
-        }
-        if (!productToEdit && (!images || images.length === 0)) {
-            toast.error("At least one product image is required");
-            setIsLoading(false);
-            return;
-        }
-        
-        try {
-            const productData = {
-                ...data,
-                sizes: selectedSizes,
-                colors: selectedColors
-            };
-
-            console.log('Product data:', productData);
-            console.log('Images:', images);
-
-            let result;
-            
-            if (productToEdit) {
-                result = await updateProduct({ 
-                    id: productToEdit.id, 
-                    data: productData, 
-                    newImages: images,
-                    useLocalStorage: useLocalStorage
-                });
-                toast.success("Product updated successfully");
-            } else {
-                result = await createNewProduct({ 
-                    data: productData, 
-                    images: images,
-                    useLocalStorage: useLocalStorage
-                });
-                toast.success("Product created successfully");
-            }
-
-            console.log('Operation result:', result);
-
-            // Reset form
-            setData({ status: "active" });
-            setImages([]);
-            setSelectedSizes([]);
-            setSelectedColors([]);
-            const fileInput = document.getElementById("product-images");
-            if (fileInput) fileInput.value = "";
-            
-            if (onSuccess) onSuccess();
-        } catch (error) {
-            console.error('Product operation error:', error);
-            toast.error(error?.message || "Failed to save product");
-        }
-        setIsLoading(false);
-    };
-
-    return (
-        <div className="flex flex-col gap-6 bg-white rounded-2xl p-8 w-full max-w-4xl shadow-lg">
-            <div className="border-b pb-4">
-                <h1 className="font-bold text-2xl text-gray-900">
-                    {productToEdit ? "Update Product" : "Create New Product"}
-                </h1>
-                <p className="text-gray-600 mt-1">Fill in the details below to add a new product to your store</p>
-            </div>
-            
-            <form
-                onSubmit={(e) => {
-                    e.preventDefault();
-                    handleSubmit();
-                }}
-                className="flex flex-col gap-6"
-            >
-                {/* Images */}
-                <div className="flex flex-col gap-3">
-                    <div className="flex items-center justify-between">
-                        <label className="text-gray-700 font-medium">
-                            Product Images <span className="text-red-500">*</span>
-                        </label>
-                        <div className="flex items-center gap-2">
-                            <label className="flex items-center gap-2 cursor-pointer">
-                                <input
-                                    type="checkbox"
-                                    checked={useLocalStorage}
-                                    onChange={(e) => setUseLocalStorage(e.target.checked)}
-                                    className="w-4 h-4 text-blue-600 rounded"
-                                />
-                                <span className="text-sm text-gray-600">Store Locally (Base64)</span>
-                            </label>
-                            <div className="group relative">
-                                <span className="text-gray-400 cursor-help">ℹ️</span>
-                                <div className="absolute right-0 w-64 p-2 bg-gray-800 text-white text-xs rounded shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-10">
-                                    {useLocalStorage ? "Images stored as base64 in database. No external hosting needed." : "Images uploaded to Cloudinary. Requires API configuration."}
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    
-                    {/* Current Images from Database */}
-                    {productToEdit && (productToEdit.imageURLs?.length > 0 || productToEdit.imageURL) && (
-                        <div className="mb-3">
-                            <p className="text-sm text-gray-600 mb-2 font-medium">Current Images (from database):</p>
-                            <div className="flex gap-3 flex-wrap">
-                                {productToEdit.imageURLs?.length > 0 ? (
-                                    productToEdit.imageURLs.map((url, index) => (
-                                        <div key={index} className="relative group">
-                                            <img 
-                                                className="h-24 w-24 object-cover rounded-xl border-2 border-green-500" 
-                                                src={url} 
-                                                alt={`Current ${index + 1}`}
-                                                onError={(e) => {
-                                                    e.target.src = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="100" height="100"%3E%3Crect fill="%23ddd" width="100" height="100"/%3E%3Ctext x="50%25" y="50%25" text-anchor="middle" dy=".3em" fill="%23999"%3ENo Image%3C/text%3E%3C/svg%3E';
-                                                }}
-                                            />
-                                            <div className="absolute -top-2 -right-2 bg-green-500 text-white text-xs rounded-full w-6 h-6 flex items-center justify-center font-medium">
-                                                {index + 1}
-                                            </div>
-                                            <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-50 rounded-xl transition-all flex items-center justify-center">
-                                                <span className="text-white text-xs opacity-0 group-hover:opacity-100">Current</span>
-                                            </div>
-                                        </div>
-                                    ))
-                                ) : productToEdit.imageURL ? (
-                                    <div className="relative group">
-                                        <img 
-                                            className="h-24 w-24 object-cover rounded-xl border-2 border-green-500" 
-                                            src={productToEdit.imageURL} 
-                                            alt="Current"
-                                            onError={(e) => {
-                                                e.target.src = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="100" height="100"%3E%3Crect fill="%23ddd" width="100" height="100"/%3E%3Ctext x="50%25" y="50%25" text-anchor="middle" dy=".3em" fill="%23999"%3ENo Image%3C/text%3E%3C/svg%3E';
-                                            }}
-                                        />
-                                        <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-50 rounded-xl transition-all flex items-center justify-center">
-                                            <span className="text-white text-xs opacity-0 group-hover:opacity-100">Current</span>
-                                        </div>
-                                    </div>
-                                ) : null}
-                            </div>
-                            <p className="text-xs text-gray-500 mt-1">Upload new images below to replace these</p>
-                        </div>
-                    )}
-                    
-                    {/* New Images Preview (from local) */}
-                    {images.length > 0 && (
-                        <div className="mb-3">
-                            <p className="text-sm text-gray-600 mb-2 font-medium">New Images (from local storage):</p>
-                            <div className="flex gap-3 flex-wrap">
-                                {Array.from(images).map((image, index) => {
-                                    const imageUrl = URL.createObjectURL(image);
-                                    return (
-                                        <div key={index} className="relative group">
-                                            <img 
-                                                className="h-24 w-24 object-cover rounded-xl border-2 border-blue-500" 
-                                                src={imageUrl} 
-                                                alt={`Preview ${index + 1}`}
-                                                onLoad={() => URL.revokeObjectURL(imageUrl)}
-                                            />
-                                            <div className="absolute -top-2 -right-2 bg-blue-500 text-white text-xs rounded-full w-6 h-6 flex items-center justify-center font-medium">
-                                                {index + 1}
-                                            </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    const newImages = Array.from(images).filter((_, i) => i !== index);
-                                                    setImages(newImages);
-                                                }}
-                                                className="absolute -top-2 -left-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                                            >
-                                                ×
-                                            </button>
-                                            <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-50 rounded-xl transition-all flex items-center justify-center">
-                                                <span className="text-white text-xs opacity-0 group-hover:opacity-100">New</span>
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    )}
-                    
-                    {/* Upload Area */}
-                    <div className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center hover:border-blue-400 transition-colors">
-                        <input
-                            onChange={(e) => {
-                                if (e.target.files.length > 0) {
-                                    const files = Array.from(e.target.files);
-                                    setImages(files);
-                                }
-                            }}
-                            id="product-images"
-                            name="product-images"
-                            type="file"
-                            multiple
-                            accept="image/*"
-                            className="hidden"
-                        />
-                        <label htmlFor="product-images" className="cursor-pointer">
-                            <div className="text-gray-600">
-                                <svg className="mx-auto h-12 w-12 text-gray-400" stroke="currentColor" fill="none" viewBox="0 0 48 48">
-                                    <path d="M28 8H12a4 4 0 00-4 4v20m32-12v8m0 0v8a4 4 0 01-4 4H12a4 4 0 01-4-4v-4m32-4l-3.172-3.172a4 4 0 00-5.656 0L28 28M8 32l9.172-9.172a4 4 0 015.656 0L28 28m0 0l4 4m4-24h8m-4-4v8m-12 4h.02" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                                </svg>
-                                <p className="mt-2 text-sm font-medium">{productToEdit ? 'Upload new images to replace' : 'Click to upload images'}</p>
-                                <p className="text-xs text-gray-500">PNG, JPG, GIF up to 10MB each</p>
-                            </div>
-                        </label>
-                    </div>
-                </div>
-
-                {/* Name */}
-                <div className="flex flex-col gap-2">
-                    <label className="text-gray-500 text-sm">
-                        Name <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                        type="text"
-                        placeholder="Enter Product Name"
-                        value={data?.name ?? ""}
-                        onChange={(e) => handleData("name", e.target.value)}
-                        className="border px-4 py-2 rounded-lg w-full focus:outline-none"
-                        required
-                    />
-                </div>
-
-                {/* Description */}
-                <div className="flex flex-col gap-2">
-                    <label className="text-gray-500 text-sm">Description</label>
-                    <Textarea
-                        placeholder="Enter Product Description"
-                        value={data?.description ?? ""}
-                        onChange={(e) => handleData("description", e.target.value)}
-                        className="w-full"
-                    />
-                </div>
-
-                {/* Category */}
-                <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between">
-                        <label className="text-gray-500 text-sm">
-                            Category <span className="text-red-500">*</span>
-                        </label>
-                        <Button
-                            size="sm"
-                            variant="light"
-                            color="primary"
-                            startContent={<Plus size={14} />}
-                            onClick={() => setShowCategoryModal(true)}
-                        >
-                            Add New
-                        </Button>
-                    </div>
-                    <Select
-                        placeholder="Select Category"
-                        selectedKeys={data?.categoryId ? [data.categoryId] : []}
-                        onSelectionChange={(keys) => {
-                            const selectedKey = Array.from(keys)[0];
-                            handleData("categoryId", selectedKey);
-                        }}
-                    >
-                        {categories?.map((category) => (
-                            <SelectItem key={category.id} value={category.id}>
-                                {category.name}
-                            </SelectItem>
-                        ))}
-                    </Select>
-                </div>
-
-                {/* Brand */}
-                <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between">
-                        <label className="text-gray-500 text-sm">Brand</label>
-                        <Button
-                            size="sm"
-                            variant="light"
-                            color="primary"
-                            startContent={<Plus size={14} />}
-                            onClick={() => setShowBrandModal(true)}
-                        >
-                            Add New
-                        </Button>
-                    </div>
-                    <Select
-                        placeholder="Select Brand"
-                        selectedKeys={data?.brandId ? [data.brandId] : []}
-                        onSelectionChange={(keys) => {
-                            const selectedKey = Array.from(keys)[0];
-                            handleData("brandId", selectedKey);
-                        }}
-                    >
-                        {brands?.map((brand) => (
-                            <SelectItem key={brand.id} value={brand.id}>
-                                {brand.name}
-                            </SelectItem>
-                        ))}
-                    </Select>
-                </div>
-
-                {/* Sizes */}
-                <div className="flex flex-col gap-2">
-                    <label className="text-gray-500 text-sm">Sizes</label>
-                    
-                    {/* Selected Sizes */}
-                    {selectedSizes.length > 0 && (
-                        <div className="flex gap-2 flex-wrap mb-2">
-                            {selectedSizes.map((size, index) => (
-                                <Chip
-                                    key={index}
-                                    onClose={() => removeSize(size)}
-                                    variant="flat"
-                                    color="primary"
-                                >
-                                    {size}
-                                </Chip>
-                            ))}
-                        </div>
-                    )}
-
-                    {/* Predefined Sizes */}
-                    <div className="flex gap-2 flex-wrap mb-2">
-                        {predefinedSizes.map((size) => (
-                            <Button
-                                key={size}
-                                size="sm"
-                                variant={selectedSizes.includes(size) ? "solid" : "bordered"}
-                                color={selectedSizes.includes(size) ? "primary" : "default"}
-                                onClick={() => addSize(size)}
-                                type="button"
-                            >
-                                {size}
-                            </Button>
-                        ))}
-                    </div>
-
-                    {/* Custom Size Input */}
-                    <div className="flex gap-2">
-                        <input
-                            type="text"
-                            placeholder="Enter custom size"
-                            value={customSize}
-                            onChange={(e) => setCustomSize(e.target.value)}
-                            className="border px-3 py-2 rounded-lg flex-1 focus:outline-none text-sm"
-                            onKeyPress={(e) => {
-                                if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    addCustomSize();
-                                }
-                            }}
-                        />
-                        <Button
-                            size="sm"
-                            color="primary"
-                            onClick={addCustomSize}
-                            type="button"
-                            startContent={<Plus size={14} />}
-                        >
-                            Add
-                        </Button>
-                    </div>
-                </div>
-
-                {/* Colors */}
-                <div className="flex flex-col gap-2">
-                    <label className="text-gray-500 text-sm">Colors</label>
-                    
-                    {/* Selected Colors */}
-                    {selectedColors.length > 0 && (
-                        <div className="flex gap-2 flex-wrap mb-2">
-                            {selectedColors.map((color, index) => (
-                                <Chip
-                                    key={index}
-                                    onClose={() => removeColor(color)}
-                                    variant="flat"
-                                    color="secondary"
-                                >
-                                    {color}
-                                </Chip>
-                            ))}
-                        </div>
-                    )}
-
-                    {/* Predefined Colors */}
-                    <div className="flex gap-2 flex-wrap mb-2">
-                        {predefinedColors.map((color) => (
-                            <Button
-                                key={color}
-                                size="sm"
-                                variant={selectedColors.includes(color) ? "solid" : "bordered"}
-                                color={selectedColors.includes(color) ? "secondary" : "default"}
-                                onClick={() => addColor(color)}
-                                type="button"
-                            >
-                                {color}
-                            </Button>
-                        ))}
-                    </div>
-
-                    {/* Custom Color Input */}
-                    <div className="flex gap-2">
-                        <input
-                            type="text"
-                            placeholder="Enter custom color"
-                            value={customColor}
-                            onChange={(e) => setCustomColor(e.target.value)}
-                            className="border px-3 py-2 rounded-lg flex-1 focus:outline-none text-sm"
-                            onKeyPress={(e) => {
-                                if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    addCustomColor();
-                                }
-                            }}
-                        />
-                        <Button
-                            size="sm"
-                            color="secondary"
-                            onClick={addCustomColor}
-                            type="button"
-                            startContent={<Plus size={14} />}
-                        >
-                            Add
-                        </Button>
-                    </div>
-                </div>
-
-                {/* Price and Sale Price */}
-                <div className="grid grid-cols-2 gap-4">
-                    <div className="flex flex-col gap-2">
-                        <label className="text-gray-500 text-sm">
-                            Price <span className="text-red-500">*</span>
-                        </label>
-                        <input
-                            type="number"
-                            step="0.01"
-                            placeholder="0.00"
-                            value={data?.price ?? ""}
-                            onChange={(e) => handleData("price", e.target.value)}
-                            className="border px-4 py-2 rounded-lg w-full focus:outline-none"
-                            required
-                        />
-                    </div>
-                    <div className="flex flex-col gap-2">
-                        <label className="text-gray-500 text-sm">Sale Price</label>
-                        <input
-                            type="number"
-                            step="0.01"
-                            placeholder="0.00"
-                            value={data?.salePrice ?? ""}
-                            onChange={(e) => handleData("salePrice", e.target.value)}
-                            className="border px-4 py-2 rounded-lg w-full focus:outline-none"
-                        />
-                    </div>
-                </div>
-
-                {/* Stock and Status */}
-                <div className="grid grid-cols-2 gap-4">
-                    <div className="flex flex-col gap-2">
-                        <label className="text-gray-500 text-sm">Stock</label>
-                        <input
-                            type="number"
-                            placeholder="0"
-                            value={data?.stock ?? ""}
-                            onChange={(e) => handleData("stock", e.target.value)}
-                            className="border px-4 py-2 rounded-lg w-full focus:outline-none"
-                        />
-                    </div>
-                    <div className="flex flex-col gap-2">
-                        <label className="text-gray-500 text-sm">Status</label>
-                        <Select
-                            placeholder="Select Status"
-                            selectedKeys={data?.status ? [data.status] : ["active"]}
-                            onSelectionChange={(keys) => {
-                                const selectedKey = Array.from(keys)[0];
-                                handleData("status", selectedKey);
-                            }}
-                        >
-                            <SelectItem key="active" value="active">Active</SelectItem>
-                            <SelectItem key="inactive" value="inactive">Inactive</SelectItem>
-                            <SelectItem key="draft" value="draft">Draft</SelectItem>
-                        </Select>
-                    </div>
-                </div>
-
-                <div className="flex gap-4 pt-6 border-t">
-                    <Button 
-                        isLoading={isLoading} 
-                        isDisabled={isLoading} 
-                        type="submit"
-                        color="primary"
-                        className="flex-1 font-semibold py-3 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800"
-                        size="lg"
-                    >
-                        {isLoading ? "Saving..." : productToEdit ? "Update Product" : "Create Product"}
-                    </Button>
-                    {onSuccess && (
-                        <Button 
-                            variant="bordered"
-                            onClick={onSuccess}
-                            className="px-8"
-                            size="lg"
-                        >
-                            Cancel
-                        </Button>
-                    )}
-                </div>
-            </form>
-            
-            <QuickAddCategory
-                isOpen={showCategoryModal}
-                onClose={() => setShowCategoryModal(false)}
-                onSuccess={(newCategory) => {
-                    handleData("categoryId", newCategory.id);
-                }}
-            />
-            
-            <QuickAddBrand
-                isOpen={showBrandModal}
-                onClose={() => setShowBrandModal(false)}
-                onSuccess={(newBrand) => {
-                    handleData("brandId", newBrand.id);
-                }}
-            />
-        </div>
+  const categoryName = categories.find((c) => c.id === form.categoryId)?.name || product?.categoryName || "";
+  const brandName = brands.find((b) => b.id === form.brandId)?.name || product?.brandName || "";
+  const autoSku = useMemo(
+    () => (form.name ? generateSkuBase(form.name, categoryName) : ""),
+    [form.name, categoryName]
+  );
+  const effectiveSku = (form.sku || autoSku).toUpperCase();
+  const skuTaken = useMemo(() => {
+    if (!effectiveSku) return false;
+    return existingSkus.some(
+      (s) => s.sku?.toUpperCase() === effectiveSku && s.id !== product?.id
     );
+  }, [existingSkus, effectiveSku, product]);
+
+  const margin = useMemo(() => {
+    const price = Number(form.salePrice) > 0 ? Number(form.salePrice) : Number(form.price);
+    const cost = Number(form.costPrice);
+    if (!price || !cost) return null;
+    return { amount: price - cost, pct: ((price - cost) / price) * 100 };
+  }, [form.price, form.salePrice, form.costPrice]);
+
+  const variantStockTotal = variants.reduce((s, v) => s + (Number(v.stock) || 0), 0);
+
+  // Draft autosave (new product only) + restore banner.
+  useEffect(() => {
+    if (isEdit) return;
+    try {
+      const draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+      if (draft?.form?.name) {
+        setForm({ ...emptyForm(), ...draft.form });
+        setImages(draft.images || []);
+        setVariants(draft.variants || []);
+        setDraftRestored(true);
+      }
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (isEdit) return;
+    const t = setTimeout(() => {
+      try {
+        localStorage.setItem(
+          DRAFT_KEY,
+          JSON.stringify({ form, images: images.filter((i) => i.url), variants, savedAt: Date.now() })
+        );
+      } catch {}
+    }, 600);
+    return () => clearTimeout(t);
+  }, [form, images, variants, isEdit]);
+
+  const toggleList = (key, value) =>
+    setForm((f) => ({
+      ...f,
+      [key]: f[key].includes(value) ? f[key].filter((x) => x !== value) : [...f[key], value],
+    }));
+
+  // Rebuild variant matrix from sizes x colors, preserving entered values.
+  const buildMatrix = () => {
+    const sizes = form.sizes.length ? form.sizes : [""];
+    const colors = form.colors.length ? form.colors : [""];
+    if (!form.sizes.length && !form.colors.length) {
+      toast.error("Pick at least one size or color first");
+      return;
+    }
+    const prev = new Map(variants.map((v) => [`${v.size}|${v.color}`, v]));
+    const next = [];
+    for (const size of sizes)
+      for (const color of colors) {
+        const old = prev.get(`${size}|${color}`);
+        next.push(
+          old || {
+            size, color,
+            sku: variantSku(effectiveSku || "NFS-ITEM", size, color),
+            stock: "", price: form.price || "",
+          }
+        );
+      }
+    setVariants(next);
+  };
+
+  const setVariant = (i, k, v) =>
+    setVariants((list) => list.map((row, idx) => (idx === i ? { ...row, [k]: v } : row)));
+
+  const addFiles = (files) => {
+    const imgs = [...files].filter((f) => f.type.startsWith("image/"));
+    if (!imgs.length) return toast.error("Choose image files");
+    setImages((list) => [
+      ...list,
+      ...imgs.map((file) => ({ file, url: URL.createObjectURL(file), pending: true })),
+    ]);
+  };
+
+  const moveImage = (i, dir) =>
+    setImages((list) => {
+      const next = [...list];
+      const j = i + dir;
+      if (j < 0 || j >= next.length) return list;
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+
+  const quickAdd = async (kind, name, clear) => {
+    if (!name.trim()) return;
+    try {
+      const ref = await addDoc(collection(db, kind), {
+        name: name.trim(),
+        imageURL: null,
+        timestampCreate: serverTimestamp(),
+        timestampUpdate: serverTimestamp(),
+      });
+      toast.success(`${kind === "categories" ? "Category" : "Brand"} added`);
+      set(kind === "categories" ? "categoryId" : "brandId", ref.id);
+      clear("");
+    } catch (err) {
+      toast.error(err.message || "Could not add (admin permission needed)");
+    }
+  };
+
+  const save = async (addAnother) => {
+    if (!form.name.trim()) return toast.error("Product name is required");
+    if (!(Number(form.price) > 0)) return toast.error("Valid price is required");
+    if (Number(form.salePrice) > 0 && Number(form.salePrice) >= Number(form.price))
+      return toast.error("Sale price must be lower than price");
+    if (skuTaken) return toast.error(`SKU ${effectiveSku} is already used — change it or clear for auto-SKU`);
+    setSaving(true);
+    try {
+      const data = {
+        ...form,
+        sku: form.sku.trim(),
+        categoryName, brandName,
+        tags: form.tags.split(",").map((t) => t.trim()).filter(Boolean),
+        variants: variants.map((v) => ({
+          size: v.size, color: v.color, sku: v.sku,
+          stock: Number(v.stock) || 0,
+          price: Number(v.price) > 0 ? Number(v.price) : Number(form.price),
+        })),
+        imageURLs: images.filter((i) => !i.pending).map((i) => i.url),
+      };
+      const files = images.filter((i) => i.pending).map((i) => i.file);
+      const result = isEdit
+        ? await updateProduct({ id: product.id, data: { ...data, sku: effectiveSku }, newImages: files })
+        : await createNewProduct({ data, images: files });
+      toast.success(isEdit ? "Product updated" : `Product added (${result.sku || effectiveSku})`);
+      try {
+        localStorage.setItem(LAST_KEY, JSON.stringify({
+          categoryId: form.categoryId, brandId: form.brandId, supplier: form.supplier,
+        }));
+        localStorage.removeItem(DRAFT_KEY);
+      } catch {}
+      onSaved?.(result);
+      if (addAnother && !isEdit) {
+        setForm(emptyForm({ categoryId: form.categoryId, brandId: form.brandId, supplier: form.supplier }));
+        setImages([]);
+        setVariants([]);
+        setDraftRestored(false);
+      } else {
+        onClose();
+      }
+    } catch (err) {
+      toast.error(err.message || "Failed to save product");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const chip = (active) =>
+    `px-3 py-1.5 rounded-full text-sm border transition-colors ${active
+      ? "bg-blue-600 text-white border-blue-600"
+      : "bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600 hover:border-blue-400"}`;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2" onClick={onClose}>
+      <div
+        className="relative w-full max-w-4xl bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-h-[94vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="sticky top-0 z-10 flex items-center justify-between p-4 border-b dark:border-gray-700 bg-white dark:bg-gray-800">
+          <h3 className="text-xl font-semibold text-gray-900 dark:text-white">
+            {isEdit ? "Edit product" : "Add product"}
+          </h3>
+          <button onClick={onClose} aria-label="Close" className="text-gray-400 hover:text-gray-600"><X className="w-6 h-6" /></button>
+        </div>
+
+        <div className="p-5 space-y-6">
+          {draftRestored && (
+            <div className="flex items-center justify-between gap-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 px-4 py-2 text-sm text-amber-800 dark:text-amber-200">
+              <span>Unsaved draft restored (autosaved in this browser).</span>
+              <button
+                className="font-medium underline"
+                onClick={() => {
+                  localStorage.removeItem(DRAFT_KEY);
+                  setForm(emptyForm());
+                  setImages([]);
+                  setVariants([]);
+                  setDraftRestored(false);
+                }}
+              >
+                Discard draft
+              </button>
+            </div>
+          )}
+
+          {/* Images */}
+          <section>
+            <h4 className="font-semibold text-gray-900 dark:text-white mb-2">Photos</h4>
+            <div
+              className="border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-xl p-4 text-center cursor-pointer hover:border-blue-400"
+              onClick={() => fileRef.current?.click()}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => { e.preventDefault(); addFiles(e.dataTransfer.files); }}
+            >
+              <Upload className="w-8 h-8 mx-auto text-gray-400" />
+              <p className="text-sm text-gray-500 mt-1">Click or drop photos here (multiple allowed). First photo is the main photo.</p>
+              <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => addFiles(e.target.files)} />
+            </div>
+            <div className="flex gap-2 mt-3">
+              <input className={inputCls} placeholder="…or paste image URL" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} />
+              <button
+                type="button"
+                className="shrink-0 px-4 py-2 bg-gray-100 dark:bg-gray-700 rounded-lg font-medium text-gray-800 dark:text-gray-100"
+                onClick={() => {
+                  if (!/^https?:\/\//i.test(imageUrl.trim())) return toast.error("Enter a valid image URL");
+                  setImages((l) => [...l, { url: imageUrl.trim() }]);
+                  setImageUrl("");
+                }}
+              >
+                Add URL
+              </button>
+            </div>
+            {images.length > 0 && (
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-3 mt-3">
+                {images.map((img, i) => (
+                  <div key={i} className="relative group rounded-lg overflow-hidden border dark:border-gray-600">
+                    <img src={img.url} alt={`Product photo ${i + 1}`} className="w-full h-24 object-cover" />
+                    {i === 0 && (
+                      <span className="absolute top-1 left-1 flex items-center gap-1 text-[11px] bg-blue-600 text-white px-2 py-0.5 rounded-full">
+                        <Star className="w-3 h-3" /> Main
+                      </span>
+                    )}
+                    {img.pending && <span className="absolute bottom-1 left-1 text-[11px] bg-black/60 text-white px-2 py-0.5 rounded-full">Will upload</span>}
+                    <div className="absolute inset-x-0 bottom-0 flex justify-between bg-black/50 text-white p-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <button type="button" aria-label="Move left" onClick={() => moveImage(i, -1)}><ChevronLeft className="w-4 h-4" /></button>
+                      <button type="button" aria-label="Make main" className="text-[11px]" onClick={() => moveImage(i, -i)}>Main</button>
+                      <button type="button" aria-label="Remove photo" onClick={() => setImages((l) => l.filter((_, x) => x !== i))}><Trash2 className="w-4 h-4" /></button>
+                      <button type="button" aria-label="Move right" onClick={() => moveImage(i, 1)}><ChevronRight className="w-4 h-4" /></button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Basics */}
+          <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="md:col-span-2">
+              <label className={labelCls}>Product name *</label>
+              <input className={inputCls} value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. Cotton Kurti Set" autoFocus />
+            </div>
+            <div>
+              <label className={labelCls}>Name (Nepali, optional)</label>
+              <input className={inputCls} value={form.nameNe} onChange={(e) => set("nameNe", e.target.value)} />
+            </div>
+            <div>
+              <label className={labelCls}>SKU (blank = auto)</label>
+              <div className="flex gap-2">
+                <input className={inputCls} value={form.sku} onChange={(e) => set("sku", e.target.value.toUpperCase())} placeholder={autoSku || "Auto-generated"} />
+                <button type="button" title="Use auto SKU" className="shrink-0 px-3 bg-gray-100 dark:bg-gray-700 rounded-lg" onClick={() => set("sku", autoSku)}>
+                  <Wand2 className="w-4 h-4" />
+                </button>
+              </div>
+              <p className={`text-xs mt-1 ${skuTaken ? "text-red-600" : "text-gray-500"}`}>
+                {effectiveSku
+                  ? skuTaken
+                    ? `⚠ ${effectiveSku} is already used by another product`
+                    : `Will save as ${effectiveSku}`
+                  : "SKU is generated from name + category"}
+              </p>
+            </div>
+            <div>
+              <label className={labelCls}>Category</label>
+              <select className={inputCls} value={form.categoryId} onChange={(e) => set("categoryId", e.target.value)}>
+                <option value="">— No category —</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              <div className="flex gap-2 mt-2">
+                <input className={inputCls} placeholder="New category name" value={quickCat} onChange={(e) => setQuickCat(e.target.value)} />
+                <button type="button" className="shrink-0 px-3 bg-gray-100 dark:bg-gray-700 rounded-lg text-sm font-medium" onClick={() => quickAdd("categories", quickCat, setQuickCat)}>+ Add</button>
+              </div>
+            </div>
+            <div>
+              <label className={labelCls}>Brand</label>
+              <select className={inputCls} value={form.brandId} onChange={(e) => set("brandId", e.target.value)}>
+                <option value="">— No brand —</option>
+                {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+              <div className="flex gap-2 mt-2">
+                <input className={inputCls} placeholder="New brand name" value={quickBrand} onChange={(e) => setQuickBrand(e.target.value)} />
+                <button type="button" className="shrink-0 px-3 bg-gray-100 dark:bg-gray-700 rounded-lg text-sm font-medium" onClick={() => quickAdd("brands", quickBrand, setQuickBrand)}>+ Add</button>
+              </div>
+            </div>
+            <div>
+              <label className={labelCls}>Price (Rs.) *</label>
+              <input type="number" min="0" step="0.01" className={inputCls} value={form.price} onChange={(e) => set("price", e.target.value)} />
+            </div>
+            <div>
+              <label className={labelCls}>Sale price (Rs., optional)</label>
+              <input type="number" min="0" step="0.01" className={inputCls} value={form.salePrice} onChange={(e) => set("salePrice", e.target.value)} />
+            </div>
+            <div>
+              <label className={labelCls}>Cost price (Rs., for margin)</label>
+              <input type="number" min="0" step="0.01" className={inputCls} value={form.costPrice} onChange={(e) => set("costPrice", e.target.value)} />
+              {margin && (
+                <p className={`text-xs mt-1 ${margin.amount >= 0 ? "text-green-600" : "text-red-600"}`}>
+                  Margin {fmtRs(margin.amount)} ({margin.pct.toFixed(1)}%)
+                </p>
+              )}
+            </div>
+            <div>
+              <label className={labelCls}>Supplier</label>
+              <input className={inputCls} value={form.supplier} onChange={(e) => set("supplier", e.target.value)} placeholder="Supplier name" />
+            </div>
+            <div>
+              <label className={labelCls}>Stock {variants.length > 0 && `(from variants: ${variantStockTotal})`}</label>
+              <input type="number" min="0" className={inputCls} value={variants.length ? variantStockTotal : form.stock}
+                disabled={variants.length > 0} onChange={(e) => set("stock", e.target.value)} />
+            </div>
+            <div>
+              <label className={labelCls}>Status</label>
+              <select className={inputCls} value={form.status} onChange={(e) => set("status", e.target.value)}>
+                <option value="active">Active (visible in shop)</option>
+                <option value="draft">Draft (hidden)</option>
+                <option value="archived">Archived</option>
+              </select>
+            </div>
+            <div className="md:col-span-2">
+              <label className={labelCls}>Tags / search keywords (comma separated)</label>
+              <input className={inputCls} value={form.tags} onChange={(e) => set("tags", e.target.value)} placeholder="kurti, cotton, dashain offer" />
+            </div>
+            <div className="md:col-span-2">
+              <label className={labelCls}>Description</label>
+              <textarea rows={3} className={inputCls} value={form.description} onChange={(e) => set("description", e.target.value)} />
+            </div>
+            <label className="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
+              <input type="checkbox" checked={form.featured} onChange={(e) => set("featured", e.target.checked)} />
+              Featured product
+            </label>
+          </section>
+
+          {/* Sizes / colors / variants */}
+          <section className="space-y-4">
+            <div>
+              <h4 className="font-semibold text-gray-900 dark:text-white mb-2">Sizes</h4>
+              <div className="flex flex-wrap gap-2">
+                {[...new Set([...PRESET_SIZES, ...form.sizes])].map((s) => (
+                  <button type="button" key={s} className={chip(form.sizes.includes(s))} onClick={() => toggleList("sizes", s)}>{s}</button>
+                ))}
+              </div>
+              <div className="flex gap-2 mt-2 max-w-xs">
+                <input className={inputCls} placeholder="Custom size" value={customSize} onChange={(e) => setCustomSize(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (customSize.trim()) { toggleList("sizes", customSize.trim()); setCustomSize(""); } } }} />
+                <button type="button" className="shrink-0 px-3 bg-gray-100 dark:bg-gray-700 rounded-lg" onClick={() => { if (customSize.trim() && !form.sizes.includes(customSize.trim())) toggleList("sizes", customSize.trim()); setCustomSize(""); }}><Plus className="w-4 h-4" /></button>
+              </div>
+            </div>
+            <div>
+              <h4 className="font-semibold text-gray-900 dark:text-white mb-2">Colors</h4>
+              <div className="flex flex-wrap gap-2">
+                {[...new Set([...PRESET_COLORS, ...form.colors])].map((c) => (
+                  <button type="button" key={c} className={chip(form.colors.includes(c))} onClick={() => toggleList("colors", c)}>{c}</button>
+                ))}
+              </div>
+              <div className="flex gap-2 mt-2 max-w-xs">
+                <input className={inputCls} placeholder="Custom color" value={customColor} onChange={(e) => setCustomColor(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (customColor.trim()) { toggleList("colors", customColor.trim()); setCustomColor(""); } } }} />
+                <button type="button" className="shrink-0 px-3 bg-gray-100 dark:bg-gray-700 rounded-lg" onClick={() => { if (customColor.trim() && !form.colors.includes(customColor.trim())) toggleList("colors", customColor.trim()); setCustomColor(""); }}><Plus className="w-4 h-4" /></button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={buildMatrix} className="px-4 py-2 bg-purple-600 text-white rounded-lg font-medium hover:bg-purple-700">
+                Build variant matrix ({(form.sizes.length || 1) * (form.colors.length || 1)} rows)
+              </button>
+              {variants.length > 0 && (
+                <>
+                  <input type="number" min="0" placeholder="Stock for all" className={`${inputCls} !w-32`} value={bulkStock} onChange={(e) => setBulkStock(e.target.value)} />
+                  <button type="button" className="px-3 py-2 bg-gray-100 dark:bg-gray-700 rounded-lg text-sm font-medium"
+                    onClick={() => setVariants((l) => l.map((v) => ({ ...v, stock: bulkStock })))}>Fill stock</button>
+                  <input type="number" min="0" placeholder="Price for all" className={`${inputCls} !w-32`} value={bulkPrice} onChange={(e) => setBulkPrice(e.target.value)} />
+                  <button type="button" className="px-3 py-2 bg-gray-100 dark:bg-gray-700 rounded-lg text-sm font-medium"
+                    onClick={() => setVariants((l) => l.map((v) => ({ ...v, price: bulkPrice })))}>Fill price</button>
+                  <button type="button" className="px-3 py-2 text-red-600 text-sm font-medium" onClick={() => setVariants([])}>Clear variants</button>
+                </>
+              )}
+            </div>
+
+            {variants.length > 0 && (
+              <div className="overflow-x-auto border dark:border-gray-700 rounded-lg">
+                <table className="w-full text-sm">
+                  <thead className="bg-gray-50 dark:bg-gray-700 text-left">
+                    <tr>
+                      <th className="px-3 py-2">Size</th><th className="px-3 py-2">Color</th>
+                      <th className="px-3 py-2">Variant SKU</th><th className="px-3 py-2 w-28">Stock</th>
+                      <th className="px-3 py-2 w-32">Price (Rs.)</th><th className="px-3 py-2 w-10"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {variants.map((v, i) => (
+                      <tr key={`${v.size}|${v.color}|${i}`} className="border-t dark:border-gray-700">
+                        <td className="px-3 py-1.5">{v.size || "—"}</td>
+                        <td className="px-3 py-1.5">{v.color || "—"}</td>
+                        <td className="px-3 py-1.5"><input className={`${inputCls} !py-1`} value={v.sku} onChange={(e) => setVariant(i, "sku", e.target.value.toUpperCase())} /></td>
+                        <td className="px-3 py-1.5"><input type="number" min="0" className={`${inputCls} !py-1`} value={v.stock} onChange={(e) => setVariant(i, "stock", e.target.value)} /></td>
+                        <td className="px-3 py-1.5"><input type="number" min="0" step="0.01" className={`${inputCls} !py-1`} value={v.price} onChange={(e) => setVariant(i, "price", e.target.value)} /></td>
+                        <td className="px-3 py-1.5">
+                          <button type="button" aria-label="Remove variant" className="text-red-500" onClick={() => setVariants((l) => l.filter((_, x) => x !== i))}><Trash2 className="w-4 h-4" /></button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="px-3 py-2 text-xs text-gray-500">Total variant stock: {variantStockTotal}. Product stock is saved as this total.</p>
+              </div>
+            )}
+          </section>
+        </div>
+
+        <div className="sticky bottom-0 flex flex-wrap justify-end gap-3 p-4 border-t dark:border-gray-700 bg-white dark:bg-gray-800">
+          <button type="button" onClick={onClose} className="px-5 py-2.5 bg-gray-100 dark:bg-gray-700 rounded-lg font-medium text-gray-800 dark:text-gray-100">Cancel</button>
+          {!isEdit && (
+            <button type="button" disabled={saving} onClick={() => save(true)}
+              className="px-5 py-2.5 bg-green-600 text-white rounded-lg font-medium hover:bg-green-700 disabled:opacity-50">
+              Save &amp; add another
+            </button>
+          )}
+          <button type="button" disabled={saving} onClick={() => save(false)}
+            className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 disabled:opacity-50">
+            <Save className="w-4 h-4" /> {saving ? "Saving…" : isEdit ? "Update product" : "Add product"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }

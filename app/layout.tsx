@@ -3,6 +3,7 @@ import "./globals.css";
 import { Providers } from "./providers";
 import { Metadata } from 'next';
 import { ReactNode } from 'react';
+import { organizationJsonLd, jsonLdScript, siteBaseUrl } from "@/lib/shop/settings";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -17,26 +18,33 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(siteBaseUrl()),
   title: {
-    default: "Nischal Fancy Store (NFS)",
+    default: "Nischal Fancy Store (NFS) — Fancy & Clothing Store in Nepal",
     template: "%s | Nischal Fancy Store"
   },
-  description: "Your trusted online store for quality products with secure shopping and fast delivery",
-  keywords: "ecommerce, online store, quality products, secure shopping, fast delivery",
+  description: "Shop fancy and clothing items at Nischal Fancy Store, Nepal. Cash on delivery, eSewa, FonePay and Khalti accepted, with delivery across Nepal.",
+  keywords: ["Nischal Fancy Store", "NFS", "fancy store Nepal", "clothing Nepal", "online shopping Nepal", "cash on delivery Nepal", "eSewa shopping"],
   authors: [{ name: "Nischal Fancy Store" }],
   creator: "Nischal Fancy Store",
   publisher: "Nischal Fancy Store",
+  alternates: { canonical: "/" },
+  manifest: "/manifest.json",
+  icons: { icon: "/icon.svg", apple: "/icon.svg" },
   openGraph: {
     type: "website",
-    locale: "en_US",
+    locale: "en_NP",
+    url: "/",
     siteName: "Nischal Fancy Store (NFS)",
     title: "Nischal Fancy Store (NFS)",
-    description: "Your trusted online store for quality products",
+    description: "Fancy and clothing items in Nepal — cash on delivery, eSewa, FonePay and Khalti accepted.",
+    images: [{ url: "/icon.svg", alt: "Nischal Fancy Store" }],
   },
   twitter: {
     card: "summary_large_image",
     title: "Nischal Fancy Store (NFS)",
-    description: "Your trusted online store for quality products",
+    description: "Fancy and clothing items in Nepal — cash on delivery, eSewa, FonePay and Khalti accepted.",
+    images: ["/icon.svg"],
   },
   robots: {
     index: true,
@@ -63,9 +71,10 @@ export default function RootLayout({ children }: RootLayoutProps): JSX.Element {
     <html lang="en" suppressHydrationWarning>
       <head>
         <link rel="manifest" href="/manifest.json" />
-        <link rel="apple-touch-icon" href="/favicon.ico" />
-        <link rel="icon" href="/favicon.ico" />
-        <meta name="theme-color" content="#000000" />
+        <link rel="apple-touch-icon" href="/icon.svg" />
+        <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+        <meta name="theme-color" content="#b91c1c" />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdScript(organizationJsonLd()) }} />
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5" />
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`} suppressHydrationWarning>

@@ -1,107 +1,154 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { LayoutDashboard, Package, Tag, Layers, ShoppingCart, Users, Star, Folder, LogOut, BarChart3, Settings, Monitor, Home, FileText } from "lucide-react";
 import { usePathname } from "next/navigation";
+import {
+  LayoutDashboard, Package, Tag, Layers, ShoppingCart, Users, Star, Folder,
+  LogOut, BarChart3, Settings, Monitor, Home, FileText, Image as ImageIcon,
+  TicketPercent, Database, ShieldCheck, History, MonitorSmartphone,
+} from "lucide-react";
 import toast from "react-hot-toast";
 import { signOut } from "firebase/auth";
-import { auth } from "@/lib/firestore/firebase";
-import { Badge } from "@heroui/react";
+import { doc, getDoc } from "firebase/firestore";
+import { auth, db } from "@/lib/firestore/firebase";
 import { useAuth } from "@/contexts/AuthContext";
+import { useNotifications } from "@/lib/hooks/useNotifications";
 
+const FALLBACK_LOGO =
+  "https://res.cloudinary.com/dwwypumxh/image/upload/v1762531629/NFS_Logo_PNG_z5qisi.png";
+
+/**
+ * WordPress-like admin menu with LIVE badges (pending orders, pending
+ * reviews, low stock) from Firestore — no hardcoded counts.
+ */
 export default function Sidebar() {
   const { userRole } = useAuth();
-  
-  const shopMenuSections = [
+  const { counts } = useNotifications();
+  const [shop, setShop] = useState(null);
+
+  useEffect(() => {
+    if (!db) return;
+    getDoc(doc(db, "settings", "shop"))
+      .then(async (snap) => {
+        if (snap.exists()) return setShop(snap.data());
+        const legacy = await getDoc(doc(db, "settings", "store")).catch(() => null);
+        if (legacy?.exists()) setShop(legacy.data());
+      })
+      .catch(() => {});
+  }, []);
+
+  const adminSections = [
     {
-      title: "Shop Management",
-      items: [
-        { name: "Products", link: "/admin/products", icon: Package },
-      ]
-    }
-  ];
-  
-  const adminMenuSections = [
-    {
-      title: "Main Menu",
-      items: [
-        { name: "Dashboard", link: "/admin", icon: LayoutDashboard },
-      ]
+      title: "Main",
+      items: [{ name: "Dashboard", link: "/admin", icon: LayoutDashboard }],
     },
     {
-      title: "Pages",
+      title: "Store",
       items: [
-        { name: "Homepage", link: "/admin/homepage", icon: Home },
-        { name: "Theme Manager", link: "/admin/theme", icon: Monitor },
-      ]
-    },
-    {
-      title: "Store Management",
-      items: [
-        { name: "Products", link: "/admin/products", icon: Package },
+        { name: "Products", link: "/admin/products", icon: Package, badge: counts.lowStock + counts.outOfStock, badgeTitle: "Low / out of stock" },
         { name: "Categories", link: "/admin/categories", icon: Tag },
         { name: "Brands", link: "/admin/brands", icon: Layers },
         { name: "Collections", link: "/admin/collections", icon: Folder },
-        { name: "Orders", link: "/admin/orders", icon: ShoppingCart, badge: "new" },
+        { name: "Orders", link: "/admin/orders", icon: ShoppingCart, badge: counts.pendingOrders, badgeTitle: "Pending orders" },
         { name: "Customers", link: "/admin/customers", icon: Users },
-        { name: "Reviews", link: "/admin/reviews", icon: Star, badge: "3" },
-      ]
+        { name: "Coupons", link: "/admin/coupons", icon: TicketPercent },
+        { name: "POS", link: "/admin/pos", icon: MonitorSmartphone },
+        { name: "Reviews", link: "/admin/reviews", icon: Star, badge: counts.pendingReviews, badgeTitle: "Pending reviews" },
+      ],
+    },
+    {
+      title: "Content",
+      items: [
+        { name: "Pages", link: "/admin/pages", icon: FileText },
+        { name: "Media", link: "/admin/media", icon: ImageIcon },
+        { name: "Homepage", link: "/admin/homepage", icon: Home },
+        { name: "Theme", link: "/admin/theme", icon: Monitor },
+      ],
+    },
+    {
+      title: "Reports",
+      items: [
+        { name: "Analytics / Reports", link: "/admin/analytics", icon: BarChart3 },
+        { name: "Shop Dashboard", link: "/admin/shop-dashboard", icon: StoreIcon },
+        { name: "History", link: "/admin/history", icon: History },
+      ],
     },
     {
       title: "System",
       items: [
-        { name: "Analytics", link: "/admin/analytics", icon: BarChart3 },
+        { name: "Users & Roles", link: "/admin/roles", icon: ShieldCheck },
         { name: "Settings", link: "/admin/settings", icon: Settings },
-      ]
-    }
+        { name: "Database", link: "/admin/database", icon: Database },
+      ],
+    },
   ];
-  
-  const menuSections = userRole === 'shop' ? shopMenuSections : adminMenuSections;
+
+  const shopSections = [
+    {
+      title: "Shop",
+      items: [
+        { name: "Products", link: "/admin/products", icon: Package, badge: counts.lowStock + counts.outOfStock, badgeTitle: "Low / out of stock" },
+        { name: "Orders", link: "/admin/orders", icon: ShoppingCart, badge: counts.pendingOrders, badgeTitle: "Pending orders" },
+        { name: "Customers", link: "/admin/customers", icon: Users },
+        { name: "Coupons", link: "/admin/coupons", icon: TicketPercent },
+        { name: "POS", link: "/admin/pos", icon: MonitorSmartphone },
+        { name: "Media", link: "/admin/media", icon: ImageIcon },
+        { name: "Pages", link: "/admin/pages", icon: FileText },
+      ],
+    },
+  ];
+
+  const sections = userRole === "shop" ? shopSections : adminSections;
 
   return (
     <section className="flex flex-col gap-3 bg-white dark:bg-[#1a1a1a] border-r border-gray-200 dark:border-[#2e2e2e] px-5 py-3 h-screen overflow-hidden w-[260px] admin-sidebar theme-transition shadow-sm dark:shadow-none">
-      <div className="flex justify-center py-2">
-        <Link href={userRole === 'shop' ? '/admin/products' : '/'} className="hover:opacity-80 transition-opacity">
-          <Image 
-            className="w-14 h-12 object-contain dark:bg-white dark:rounded-lg dark:p-2 hover:scale-105 transition-transform duration-200" 
-            src="https://res.cloudinary.com/dwwypumxh/image/upload/v1762531629/NFS_Logo_PNG_z5qisi.png" 
-            alt="Nischal Fancy Store" 
-            width={56} 
-            height={48} 
+      <div className="flex flex-col items-center gap-1 py-2">
+        <Link href={userRole === "shop" ? "/admin/products" : "/"} className="hover:opacity-80 transition-opacity">
+          <Image
+            className="w-14 h-12 object-contain dark:bg-white dark:rounded-lg dark:p-2"
+            src={shop?.logoURL || FALLBACK_LOGO}
+            alt={shop?.shopName || "Shop logo"}
+            width={56}
+            height={48}
+            unoptimized={Boolean(shop?.logoURL)}
           />
         </Link>
+        {shop?.shopName && (
+          <p className="text-sm font-semibold text-gray-800 dark:text-gray-100 text-center line-clamp-1">{shop.shopName}</p>
+        )}
       </div>
-      
-      <div className="flex-1 h-full overflow-y-auto flex flex-col gap-4">
-        {menuSections.map((section, sectionIndex) => (
-          <div key={sectionIndex}>
-            <div className="border-b border-gray-200 dark:border-[#2e2e2e] pb-2 mb-3 theme-transition">
-              <p className="text-xs text-gray-500 dark:text-[#9ca3af] uppercase tracking-wide font-medium theme-transition">{section.title}</p>
+
+      <nav className="flex-1 h-full overflow-y-auto flex flex-col gap-4" aria-label="Admin">
+        {sections.map((section) => (
+          <div key={section.title}>
+            <div className="border-b border-gray-200 dark:border-[#2e2e2e] pb-2 mb-2">
+              <p className="text-xs text-gray-500 dark:text-[#9ca3af] uppercase tracking-wide font-medium">{section.title}</p>
             </div>
-            <ul className="flex flex-col gap-2">
-              {section.items.map((item, index) => (
-                <Tab item={item} key={index} />
+            <ul className="flex flex-col gap-1">
+              {section.items.map((item) => (
+                <Tab key={item.link} item={item} />
               ))}
             </ul>
           </div>
         ))}
-      </div>
+      </nav>
 
-      <div className="border-t border-gray-200 dark:border-[#2e2e2e] pt-3 theme-transition">
+      <div className="border-t border-gray-200 dark:border-[#2e2e2e] pt-3">
         <button
           onClick={async () => {
             try {
               await toast.promise(signOut(auth), {
                 loading: "Signing out...",
                 success: "Successfully logged out",
-                error: "Failed to sign out"
+                error: "Failed to sign out",
               });
             } catch (error) {
               toast.error(error?.message);
             }
-          }} 
-          className="flex gap-3 items-center px-3 py-2 hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-600 dark:hover:text-red-400 rounded-xl w-full ease-soft-spring duration-200 transition-all text-gray-600 dark:text-[#9ca3af] theme-transition font-medium"
+          }}
+          className="flex gap-3 items-center px-3 py-2 hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-600 dark:hover:text-red-400 rounded-xl w-full transition-all text-gray-600 dark:text-[#9ca3af] font-medium"
         >
           <LogOut className="w-5 h-5" />
           <span>Logout</span>
@@ -111,31 +158,37 @@ export default function Sidebar() {
   );
 }
 
+function StoreIcon(props) {
+  return <Home {...props} />;
+}
+
 function Tab({ item }) {
   const pathname = usePathname();
-  const isSelected = pathname === item?.link;
+  const isSelected =
+    item.link === "/admin" ? pathname === "/admin" : pathname?.startsWith(item.link);
   const Icon = item.icon;
-
   return (
     <li className="list-none">
-      <Link 
-        href={item.link} 
-        className={`flex items-center justify-between gap-2 px-4 py-2 rounded-xl font-medium ease-soft-spring transition-all duration-200 ${
-          isSelected 
-            ? "bg-blue-600 dark:bg-blue-600 text-white shadow-md dark:shadow-[0_0_10px_rgba(59,130,246,0.4)] glow-hover" 
-            : "bg-white dark:bg-[#242424] text-gray-700 dark:text-[#e5e7eb] hover:bg-gray-50 dark:hover:bg-[#2a2a2a] hover:text-blue-600 dark:hover:text-blue-400 theme-transition border border-transparent dark:border-[#2e2e2e] hover:border-blue-200 dark:hover:border-blue-500/30"
+      <Link
+        href={item.link}
+        aria-current={isSelected ? "page" : undefined}
+        className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl font-medium transition-all duration-200 ${
+          isSelected
+            ? "bg-blue-600 text-white shadow-md"
+            : "text-gray-700 dark:text-[#e5e7eb] hover:bg-gray-50 dark:hover:bg-[#2a2a2a] hover:text-blue-600 dark:hover:text-blue-400 border border-transparent dark:border-[#2e2e2e]"
         }`}
       >
-        <div className="flex items-center gap-2">
-          <Icon className="w-5 h-5" />
-          <span>{item.name}</span>
-        </div>
-        {item.badge && (
-          <Badge 
-            content={item.badge} 
-            color={item.badge === "new" ? "success" : "danger"} 
-            size="sm"
-          />
+        <span className="flex items-center gap-2.5 min-w-0">
+          <Icon className="w-5 h-5 shrink-0" />
+          <span className="truncate">{item.name}</span>
+        </span>
+        {item.badge > 0 && (
+          <span
+            title={item.badgeTitle}
+            className="shrink-0 min-w-6 text-center px-1.5 py-0.5 text-xs font-bold rounded-full bg-red-500 text-white"
+          >
+            {item.badge > 99 ? "99+" : item.badge}
+          </span>
         )}
       </Link>
     </li>

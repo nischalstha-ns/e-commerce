@@ -9,7 +9,7 @@ import { useState } from "react";
 export default function ProductFilters({ filters, onFiltersChange, onClearFilters }) {
     const { data: categories } = useCategories();
     const { data: brands } = useBrands();
-    const [priceRange, setPriceRange] = useState([0, 1000]);
+    const [priceRange, setPriceRange] = useState(filters.priceRange || [0, 100000]);
 
     const handleFilterChange = (key, value) => {
         onFiltersChange({ ...filters, [key]: value });
@@ -19,8 +19,7 @@ export default function ProductFilters({ filters, onFiltersChange, onClearFilter
         setPriceRange(value);
         onFiltersChange({ 
             ...filters, 
-            minPrice: value[0], 
-            maxPrice: value[1] 
+            priceRange: [value[0], value[1]]
         });
     };
 
@@ -84,12 +83,12 @@ export default function ProductFilters({ filters, onFiltersChange, onClearFilter
                 {/* Price Range */}
                 <div>
                     <label className="text-sm font-medium mb-2 block">
-                        Price Range: ${priceRange[0]} - ${priceRange[1]}
+                        Price Range: Rs. {priceRange[0]} - Rs. {priceRange[1]}
                     </label>
                     <Slider
                         step={10}
                         minValue={0}
-                        maxValue={1000}
+                        maxValue={100000}
                         value={priceRange}
                         onChange={handlePriceChange}
                         className="max-w-md"

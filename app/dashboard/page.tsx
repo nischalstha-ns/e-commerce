@@ -44,7 +44,7 @@ function DashboardContent() {
     );
   }
 
-  const getAccountStats = useCallback(() => {
+  const getAccountStats = () => {
     const creationTime = (user as any)?.metadata?.creationTime;
     const lastSignIn = (user as any)?.metadata?.lastSignInTime;
     const emailVerified = (user as any)?.emailVerified;
@@ -55,8 +55,7 @@ function DashboardContent() {
       emailStatus: emailVerified ? 'Verified' : 'Pending',
       emailVerified
     };
-  }, [user]);
-  
+  };
   const stats = getAccountStats();
 
   return (
@@ -68,7 +67,7 @@ function DashboardContent() {
           <h1 className="text-3xl font-bold text-gray-900 mb-2">
             Welcome back, {(user as any)?.displayName || (user as any)?.email}!
           </h1>
-          <p className="text-gray-600">Here's your account overview.</p>
+          <p className="text-gray-600">Here&apos;s your account overview.</p>
         </div>
 
         {/* No Active Subscription Message */}

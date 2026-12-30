@@ -11,6 +11,7 @@ import { Button, Card, CardBody, Input } from "@heroui/react";
 import LoadingSpinner from "./LoadingSpinner";
 import { ArrowRight, ChevronRight, Sparkles, TrendingUp, Zap } from "lucide-react";
 import ProductCard from "../shop/components/ProductCard";
+import { LOGO_IMAGE, PLACEHOLDER_IMAGE, formatRs, useShopSettings, whatsappLink } from "@/lib/storefront";
 import toast from "react-hot-toast";
 
 export default function HomeContent() {
@@ -21,6 +22,7 @@ export default function HomeContent() {
   const { data: homepageSettings, isLoading: settingsLoading } = useHomepageSettings();
   const { data: products } = useProducts();
   const { data: categories } = useCategories();
+  const { settings } = useShopSettings();
 
   useEffect(() => {
     setMounted(true);
@@ -46,7 +48,10 @@ export default function HomeContent() {
     return 0;
   };
 
-  const featuredProducts = products?.slice(0, displayCount('featured')) || [];
+  const featuredProducts = [...(products || [])]
+    .filter((p) => !p.status || p.status === 'active')
+    .sort((a, b) => Number(Boolean(b.featured || b.isFeatured)) - Number(Boolean(a.featured || a.isFeatured)))
+    .slice(0, displayCount('featured'));
   const featuredCategories = categories?.slice(0, displayCount('categories')) || [];
 
   const sectionOrder = homepageSettings?.sectionOrder || ["hero", "features", "categories", "featured", "elegance", "newsletter"];
@@ -92,7 +97,7 @@ export default function HomeContent() {
               <div 
                 className="absolute inset-0 bg-cover bg-center" 
                 style={{ 
-                  backgroundImage: `url('${section.backgroundImage}?t=${Date.now()}')`,
+                  backgroundImage: `url('${section.backgroundImage}')`,
                   opacity: (section.overlayOpacity || 5) / 100
                 }}
               />
@@ -137,7 +142,7 @@ export default function HomeContent() {
                 <div className="relative animate-slide-in">
                   <div className="absolute -inset-4 bg-gradient-to-r from-blue-600 to-purple-600 rounded-3xl blur-2xl opacity-20"></div>
                   <div className="relative aspect-square rounded-3xl overflow-hidden shadow-2xl">
-                    <img src={`${section.featuredImage}?t=${Date.now()}`} alt="Featured" className="w-full h-full object-cover hover:scale-105 transition-transform duration-700" />
+                    <img src={section.featuredImage || PLACEHOLDER_IMAGE} alt="Featured" onError={(e)=>{e.currentTarget.onerror=null;e.currentTarget.src=PLACEHOLDER_IMAGE;}} className="w-full h-full object-cover hover:scale-105 transition-transform duration-700" />
                   </div>
                 </div>
               </div>
@@ -147,10 +152,10 @@ export default function HomeContent() {
 
       case "features":
         const defaultFeatures = [
-          { icon: "🚚", title: "Free Shipping", description: "On orders over $50" },
-          { icon: "🔒", title: "Secure Payment", description: "100% protected" },
-          { icon: "⚡", title: "Fast Delivery", description: "2-3 business days" },
-          { icon: "🎁", title: "Gift Cards", description: "Perfect for everyone" }
+          { icon: "🚚", title: "Home Delivery", description: settings.freeDeliveryThreshold > 0 ? `Free above ${formatRs(settings.freeDeliveryThreshold)}` : settings.deliveryFee > 0 ? `Delivery ${formatRs(settings.deliveryFee)}` : "Delivery across Nepal" },
+          { icon: "💵", title: "Cash on Delivery", description: "Pay when your order arrives" },
+          { icon: "📱", title: "eSewa / FonePay / Khalti", description: "Pay easily with QR" },
+          { icon: "↩️", title: "Easy Exchange", description: "Size or colour issue? Talk to us" }
         ];
         const features = section.features || defaultFeatures;
         return (
@@ -189,7 +194,7 @@ export default function HomeContent() {
                     <Card className="border-0 shadow-lg hover:shadow-2xl transition-all duration-300 overflow-hidden bg-white dark:bg-gray-700">
                       <CardBody className="p-0">
                         <div className="relative aspect-[4/3] overflow-hidden">
-                          <img src={`${category.imageURL}?t=${Date.now()}`} alt={category.name} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" />
+                          <img src={category.imageURL || PLACEHOLDER_IMAGE} alt={category.name} loading="lazy" onError={(e)=>{e.currentTarget.onerror=null;e.currentTarget.src=PLACEHOLDER_IMAGE;}} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" />
                           <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent"></div>
                           <div className="absolute bottom-0 left-0 right-0 p-6">
                             <h3 className="text-2xl font-bold text-white mb-2">{category.name}</h3>
@@ -252,7 +257,7 @@ export default function HomeContent() {
                 <div className="relative order-2 lg:order-1">
                   <div className="absolute -inset-4 bg-gradient-to-r from-purple-600 to-blue-600 rounded-3xl blur-2xl opacity-20"></div>
                   <div className="relative aspect-[4/3] rounded-3xl overflow-hidden shadow-2xl">
-                    <img src={`${section.featuredImage}?t=${Date.now()}`} alt="Elegance" className="w-full h-full object-cover" />
+                    <img src={section.featuredImage || PLACEHOLDER_IMAGE} alt="Elegance" loading="lazy" onError={(e)=>{e.currentTarget.onerror=null;e.currentTarget.src=PLACEHOLDER_IMAGE;}} className="w-full h-full object-cover" />
                   </div>
                 </div>
                 <div className="space-y-6 order-1 lg:order-2">
@@ -330,16 +335,28 @@ export default function HomeContent() {
         <div className="container mx-auto px-6 py-16">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
             <div className="md:col-span-2">
-              <img className="h-12 mb-6 object-contain bg-white rounded-lg p-2" src="https://res.cloudinary.com/dwwypumxh/image/upload/v1762531629/NFS_Logo_PNG_z5qisi.png" alt="Nischal Fancy Store" />
+              <img className="h-12 mb-6 object-contain rounded-lg" src={LOGO_IMAGE} alt={settings.shopName} />
               <p className="text-gray-400 mb-6 max-w-md">
-                Crafting exceptional products with timeless design and uncompromising quality. 
-                Every piece tells a story of dedication and artistry.
+                {settings.description || `${settings.shopName} — quality fancy items with Cash on Delivery and easy QR payment across Nepal.`}
               </p>
+              {(settings.phone || settings.email || settings.address) && (
+                <ul className="text-gray-400 space-y-2 text-sm">
+                  {settings.address && <li>{settings.address}</li>}
+                  {settings.phone && <li><a className="hover:text-white" href={`tel:${settings.phone}`}>{settings.phone}</a></li>}
+                  {settings.email && <li><a className="hover:text-white" href={`mailto:${settings.email}`}>{settings.email}</a></li>}
+                  {whatsappLink(settings) && (
+                    <li><a className="hover:text-white" href={whatsappLink(settings, `Namaste ${settings.shopName}`)} target="_blank" rel="noreferrer">Chat on WhatsApp</a></li>
+                  )}
+                </ul>
+              )}
             </div>
             <div>
               <h3 className="font-bold text-white mb-4">Quick Links</h3>
               <ul className="space-y-3 text-gray-400">
                 <li><a href="/shop" className="hover:text-white transition-colors">Shop</a></li>
+                <li><a href="/shop?sale=1" className="hover:text-white transition-colors">Sale</a></li>
+                <li><a href="/wishlist" className="hover:text-white transition-colors">Wishlist</a></li>
+                <li><a href="/track-order" className="hover:text-white transition-colors">Track Order</a></li>
                 <li><a href="/about" className="hover:text-white transition-colors">About Us</a></li>
                 <li><a href="/contact" className="hover:text-white transition-colors">Contact</a></li>
               </ul>
@@ -354,7 +371,7 @@ export default function HomeContent() {
             </div>
           </div>
           <div className="border-t border-gray-800 mt-12 pt-8 text-center text-gray-400 text-sm">
-            <p>&copy; 2025 Nischal Fancy Store. All rights reserved.</p>
+            <p>&copy; {new Date().getFullYear()} {settings.shopName}. All rights reserved.</p>
           </div>
         </div>
       </footer>
