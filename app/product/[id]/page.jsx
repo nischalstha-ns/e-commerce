@@ -10,6 +10,7 @@ import {
   MessageCircle,
   Minus,
   Plus,
+  Scale,
   Share2,
   ShoppingCart,
   Star,
@@ -22,6 +23,10 @@ import { useProductReviews } from "@/lib/firestore/reviews/read";
 import { createReview } from "@/lib/firestore/reviews/write";
 import { useCartStore } from "@/lib/store/cartStore";
 import { useWishlistStore } from "@/lib/store/wishlistStore";
+import { useCompareStore } from "@/lib/store/compareStore";
+import { useRecentlyViewedStore } from "@/lib/store/recentlyViewedStore";
+import { useTranslation } from "@/lib/hooks/useTranslation";
+import { normalizeSizeChart } from "@/lib/shop/discovery";
 import {
   PLACEHOLDER_IMAGE,
   deliveryFor,
@@ -37,15 +42,23 @@ import {
   whatsappLink,
 } from "@/lib/storefront";
 import Header from "../../components/Header";
+import StorefrontFooter from "../../components/StorefrontFooter.jsx";
+import { useModules } from "@/lib/cms/useStorefrontCms";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import ProductCard from "../../shop/components/ProductCard";
 import ProductReviews, { Rating } from "../../shop/components/ProductReviews";
+import SizeChart from "../../components/SizeChart";
+import BackInStockForm from "../../components/BackInStockForm";
+import RecentlyViewed from "../../components/RecentlyViewed";
+import CompareTray from "../../components/CompareTray";
 
 function ReviewForm({ product }) {
   const { user } = useAuth();
   const [rating, setRating] = useState(5);
   const [name, setName] = useState("");
   const [comment, setComment] = useState("");
+  const [orderId, setOrderId] = useState("");
+  const [phone, setPhone] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
 
@@ -60,23 +73,6 @@ function ReviewForm({ product }) {
       </p>
     );
   }
-  if (!user) {
-    return (
-      <div className="py-4">
-        <p className="text-gray-600 dark:text-gray-400 mb-3">
-          Sign in to write a review for this product.
-        </p>
-        <Button
-          as={Link}
-          href={`/login?redirect=${encodeURIComponent(`/product/${product.id}`)}`}
-          color="primary"
-          variant="bordered"
-        >
-          Sign In to Review
-        </Button>
-      </div>
-    );
-  }
 
   const submit = async (e) => {
     e.preventDefault();
@@ -84,12 +80,11 @@ function ReviewForm({ product }) {
     try {
       await createReview({
         productId: product.id,
-        productName: product.name,
-        userId: user.uid,
-        userName: name.trim() || user.displayName || "Customer",
-        userEmail: user.email || "",
+        name: name.trim(),
         rating,
         comment,
+        orderId: orderId.trim(),
+        phone: phone.trim(),
       });
       setDone(true);
       toast.success("Review submitted for approval");
@@ -100,9 +95,17 @@ function ReviewForm({ product }) {
     }
   };
 
+  const inputCls =
+    "w-full border border-gray-300 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2";
+
   return (
     <form onSubmit={submit} className="mt-8 border-t border-gray-200 dark:border-gray-700 pt-6 space-y-4">
       <h3 className="font-semibold text-gray-900 dark:text-gray-100">Write a review</h3>
+      {!user && (
+        <p className="text-sm text-gray-500 dark:text-gray-400">
+          No account needed — reviews are checked by the shop before they appear.
+        </p>
+      )}
       <div className="flex items-center gap-1" role="radiogroup" aria-label="Your rating">
         {[1, 2, 3, 4, 5].map((value) => (
           <button
@@ -124,9 +127,12 @@ function ReviewForm({ product }) {
       <input
         value={name}
         onChange={(e) => setName(e.target.value)}
-        placeholder="Your name"
+        placeholder="Your name *"
         aria-label="Your name"
-        className="w-full sm:max-w-sm border border-gray-300 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2"
+        required
+        maxLength={120}
+        autoComplete="name"
+        className={`${inputCls} sm:max-w-sm`}
       />
       <textarea
         value={comment}
@@ -135,8 +141,36 @@ function ReviewForm({ product }) {
         aria-label="Your review"
         rows={3}
         required
-        className="w-full border border-gray-300 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2"
+        minLength={3}
+        maxLength={2000}
+        className={inputCls}
       />
+      <details className="text-sm">
+        <summary className="cursor-pointer text-gray-600 dark:text-gray-400">
+          Bought this from us? Add your order number to get a “Verified purchase” badge (optional)
+        </summary>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+          <input
+            value={orderId}
+            onChange={(e) => setOrderId(e.target.value)}
+            placeholder="Order number"
+            aria-label="Order number (optional)"
+            className={inputCls}
+          />
+          <input
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder="Mobile used for the order"
+            aria-label="Mobile number used for the order (optional)"
+            inputMode="tel"
+            autoComplete="tel"
+            className={inputCls}
+          />
+        </div>
+        <p className="text-xs text-gray-400 mt-2">
+          Used only to verify the purchase — your mobile number is not shown or stored with the review.
+        </p>
+      </details>
       <Button type="submit" color="primary" isLoading={submitting}>
         Submit Review
       </Button>
@@ -151,9 +185,14 @@ function ProductContent() {
   const { data: reviews = [] } = useProductReviews(product?.id);
   const { data: related = [] } = useRelatedProducts(product, 4);
   const { settings } = useShopSettings();
+  const { modules } = useModules();
   const addItem = useCartStore((s) => s.addItem);
   const toggleWishlist = useWishlistStore((s) => s.toggleItem);
   const isLiked = useWishlistStore((s) => (product ? s.isWishlisted(product.id) : false));
+  const toggleCompare = useCompareStore((s) => s.toggleItem);
+  const isComparing = useCompareStore((s) => (product ? s.isComparing(product.id) : false));
+  const recordView = useRecentlyViewedStore((s) => s.recordView);
+  const t = useTranslation();
 
   const [selectedImage, setSelectedImage] = useState(0);
   const [quantity, setQuantity] = useState(1);
@@ -161,6 +200,8 @@ function ProductContent() {
   const [color, setColor] = useState(null);
   const [imageError, setImageError] = useState({});
   const [isZoomed, setIsZoomed] = useState(false);
+  const [zoomOrigin, setZoomOrigin] = useState("50% 50%");
+  const [zoomScale, setZoomScale] = useState(1);
 
   const { sizes, colors } = useMemo(
     () => variantOptions(product),
@@ -180,6 +221,27 @@ function ProductContent() {
     // Reset only when the product changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [product?.id]);
+
+  useEffect(() => {
+    if (product?.id) {
+      recordView({
+        id: product.id, name: product.name,
+        price: Number(product.price) || 0,
+        salePrice: hasSale(product) ? Number(product.salePrice) : null,
+        imageURL: productImage(product),
+        stock: Number(product.stock) || 0,
+        categoryId: product.categoryId || null,
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [product?.id]);
+
+  useEffect(() => {
+    if (!isZoomed) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setIsZoomed(false); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [isZoomed]);
 
   if (isLoading) {
     return (
@@ -264,10 +326,10 @@ function ProductContent() {
     return true;
   };
 
-  const whatsappOrder = whatsappLink(
+  const whatsappOrder = modules.whatsapp ? whatsappLink(
     settings,
     `Namaste ${settings.shopName}, I want to order:\n- ${product.name}${size ? ` (Size: ${size})` : ""}${color ? ` (Colour: ${color})` : ""} x${quantity} — ${formatRs(displayPrice * quantity)}\n${typeof window !== "undefined" ? window.location.href : ""}`
-  );
+  ) : null;
 
   const optionPicker = (label, options, value, onPick) =>
     options.length > 0 && (
@@ -316,19 +378,25 @@ function ProductContent() {
           className="inline-flex items-center text-blue-600 dark:text-blue-400 hover:underline mb-6"
         >
           <ArrowLeft className="w-4 h-4 mr-2" />
-          Back to Shop
+          {t.backToShop || "Back to Shop"}
         </Link>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
           <div className="space-y-4">
             <div
-              className="bg-gray-100 dark:bg-gray-800 rounded-lg p-4 h-96 flex items-center justify-center relative overflow-hidden cursor-zoom-in"
-              onClick={() => setIsZoomed(true)}
+              className="group bg-gray-100 dark:bg-gray-800 rounded-lg p-4 h-96 flex items-center justify-center relative overflow-hidden cursor-zoom-in"
+              onClick={() => { setZoomScale(1); setIsZoomed(true); }}
+              onMouseMove={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setZoomOrigin(`${((e.clientX - r.left) / r.width) * 100}% ${((e.clientY - r.top) / r.height) * 100}%`);
+              }}
+              title="Hover to magnify, click for fullscreen zoom"
             >
               <img
                 src={imageError[selectedImage] ? PLACEHOLDER_IMAGE : images[selectedImage]}
                 alt={product.name}
-                className="max-h-full max-w-full object-contain"
+                style={{ transformOrigin: zoomOrigin }}
+                className="max-h-full max-w-full object-contain transition-transform duration-200 md:group-hover:scale-[1.8]"
                 onError={() =>
                   setImageError((prev) => ({ ...prev, [selectedImage]: true }))
                 }
@@ -386,9 +454,20 @@ function ProductContent() {
               <img
                 src={imageError[selectedImage] ? PLACEHOLDER_IMAGE : images[selectedImage]}
                 alt={product.name}
-                className="max-h-full max-w-full object-contain"
-                onClick={(e) => e.stopPropagation()}
+                style={{ transform: `scale(${zoomScale})`, transformOrigin: zoomOrigin }}
+                className={`max-h-full max-w-full object-contain transition-transform ${zoomScale > 1 ? "cursor-zoom-out" : "cursor-zoom-in"}`}
+                onMouseMove={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setZoomOrigin(`${((e.clientX - r.left) / r.width) * 100}% ${((e.clientY - r.top) / r.height) * 100}%`);
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setZoomScale((z) => (z > 1 ? 1 : 2));
+                }}
               />
+              <span className="absolute bottom-4 left-1/2 -translate-x-1/2 text-white/80 text-sm">
+                Click image to {zoomScale > 1 ? "zoom out" : "zoom in"} · Esc to close
+              </span>
             </div>
           )}
 
@@ -398,13 +477,13 @@ function ProductContent() {
                 {product.name}
               </h1>
               <div className="flex items-center flex-wrap gap-4">
-                {rating ? (
+                {modules.reviews && (rating ? (
                   <Rating rating={rating.average} ratingCount={rating.count} />
                 ) : (
                   <span className="text-sm text-gray-500">No reviews yet</span>
-                )}
+                ))}
                 <Chip color={stock > 0 ? "success" : "danger"} variant="flat">
-                  {stock > 0 ? `In Stock (${stock})` : "Out of Stock"}
+                  {stock > 0 ? `${t.inStock || "In Stock"} (${stock})` : (t.outOfStock || "Out of Stock")}
                 </Chip>
               </div>
             </div>
@@ -472,7 +551,7 @@ function ProductContent() {
                 onClick={() => addToCart() && toast.success("Added to cart!")}
                 isDisabled={stock <= 0}
               >
-                {stock <= 0 ? "Out of Stock" : "Add to Cart"}
+                {stock <= 0 ? (t.outOfStock || "Out of Stock") : (t.addToCart || "Add to Cart")}
               </Button>
               <Button
                 size="lg"
@@ -480,8 +559,9 @@ function ProductContent() {
                 onClick={() => addToCart() && router.push("/checkout")}
                 isDisabled={stock <= 0}
               >
-                Buy Now
+                {t.buyNow || "Buy Now"}
               </Button>
+              {modules.wishlist && (
               <Button
                 variant="bordered"
                 size="lg"
@@ -508,6 +588,7 @@ function ProductContent() {
                   className={`w-5 h-5 ${isLiked ? "text-red-500 fill-current" : "text-gray-500"}`}
                 />
               </Button>
+              )}
               <Button
                 variant="bordered"
                 size="lg"
@@ -523,6 +604,33 @@ function ProductContent() {
                 <Share2 className="w-5 h-5" />
               </Button>
             </div>
+
+            <Button
+              variant="bordered"
+              size="lg"
+              aria-pressed={isComparing}
+              startContent={<Scale className={`w-5 h-5 ${isComparing ? "text-blue-600" : ""}`} />}
+              onClick={() => {
+                const result = toggleCompare({
+                  id: product.id, name: product.name,
+                  price: Number(product.price) || 0,
+                  salePrice: hasSale(product) ? Number(product.salePrice) : null,
+                  imageURL: images[0] || PLACEHOLDER_IMAGE, stock,
+                  categoryName: product.categoryName || "",
+                  brandName: product.brandName || product.brand || "",
+                  sizes, colors, sku: product.sku || null,
+                  rating: product.rating || 0, reviewCount: product.reviewCount || 0,
+                  description: product.description || "",
+                });
+                toast[result === "full" ? "error" : "success"](
+                  result === "full" ? "Compare holds up to 4 products"
+                    : result === "added" ? "Added to compare" : "Removed from compare");
+              }}
+            >
+              {t.navCompare || "Compare"}
+            </Button>
+
+            {stock <= 0 && <BackInStockForm product={product} />}
 
             {whatsappOrder && (
               <Button
@@ -540,6 +648,7 @@ function ProductContent() {
             )}
 
             <div className="bg-gray-50 dark:bg-gray-800 rounded-xl p-4 space-y-2 text-sm">
+              {modules.delivery && (
               <p className="flex items-center gap-2 text-gray-700 dark:text-gray-300">
                 <Truck className="w-4 h-4" />
                 Delivery:{" "}
@@ -549,8 +658,9 @@ function ProductContent() {
                     ? " (free-delivery threshold reached)"
                     : ` — free above ${formatRs(delivery.threshold)}`)}
               </p>
+              )}
               <p className="text-gray-600 dark:text-gray-400">
-                Pay with Cash on Delivery, eSewa, FonePay or Khalti QR at checkout.{" "}
+                Pay with {modules.cod ? "Cash on Delivery, " : ""}eSewa, FonePay or Khalti QR at checkout.{" "}
                 <Link href="/shipping" className="text-blue-600 hover:underline">
                   Delivery info
                 </Link>{" "}
@@ -617,12 +727,19 @@ function ProductContent() {
                   </p>
                 </div>
               </Tab>
-              <Tab key="reviews" title={`Reviews (${reviews.length})`}>
-                <div className="pt-4">
-                  <ProductReviews reviews={reviews} />
-                  <ReviewForm product={product} />
-                </div>
-              </Tab>
+              {normalizeSizeChart(product.sizeChart) && (
+                <Tab key="size-chart" title={t.sizeChart || "Size Chart"}>
+                  <SizeChart chart={product.sizeChart} title={t.sizeChart || "Size Chart"} />
+                </Tab>
+              )}
+              {modules.reviews && (
+                <Tab key="reviews" title={`Reviews (${reviews.length})`}>
+                  <div className="pt-4">
+                    <ProductReviews reviews={reviews} />
+                    <ReviewForm product={product} />
+                  </div>
+                </Tab>
+              )}
             </Tabs>
           </div>
         </div>
@@ -630,7 +747,7 @@ function ProductContent() {
         {related.length > 0 && (
           <section className="mt-16">
             <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-6">
-              You May Also Like
+              {t.youMayAlsoLike || "You May Also Like"}
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
               {related.map((item) => (
@@ -639,7 +756,12 @@ function ProductContent() {
             </div>
           </section>
         )}
+
+        <RecentlyViewed excludeId={product.id} title={t.recentlyViewed || "Recently Viewed"} />
       </div>
+
+      <CompareTray />
+      <StorefrontFooter />
 
       {/* Sticky mobile buy bar */}
       <div className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-700 px-4 py-3 flex items-center gap-3 shadow-[0_-4px_16px_rgba(0,0,0,0.08)]">
@@ -659,14 +781,14 @@ function ProductContent() {
           isDisabled={stock <= 0}
           onClick={() => addToCart() && toast.success("Added to cart!")}
         >
-          Add to Cart
+          {t.addToCart || "Add to Cart"}
         </Button>
         <Button
           className="flex-1 bg-green-600 text-white"
           isDisabled={stock <= 0}
           onClick={() => addToCart() && router.push("/checkout")}
         >
-          Buy Now
+          {t.buyNow || "Buy Now"}
         </Button>
       </div>
     </div>

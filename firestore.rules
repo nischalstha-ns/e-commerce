@@ -52,16 +52,37 @@ service cloud.firestore {
     // (role is assigned server-side / by super_admin only, else
     // self-escalation). Staff with users:read can read profiles;
     // shop_admin can update profiles but not assign roles.
+    // MFA mirror fields on users/{uid} are server-written only (the real
+    // enrollment + encrypted secret live in mfaSecrets, below). Clients
+    // may keep the existing values in a profile update but never change
+    // them — otherwise the profile UI could claim 2FA is on/off falsely.
+    function mfaMirrorUnchanged() {
+      return request.resource.data.get("twoFactorAuth", null)
+               == resource.data.get("twoFactorAuth", null)
+        && request.resource.data.get("twoFactorEnabled", null)
+               == resource.data.get("twoFactorEnabled", null)
+        && request.resource.data.get("twoFactorPhone", null)
+               == resource.data.get("twoFactorPhone", null);
+    }
     match /users/{userId} {
       allow read: if signedIn() && request.auth.uid == userId;
       allow read: if hasRole(["super_admin", "admin", "shop_admin", "shop", "manager", "order_staff"]);
       allow create: if signedIn() && request.auth.uid == userId
-        && (!("role" in request.resource.data) || request.resource.data.role == "customer");
+        && (!("role" in request.resource.data) || request.resource.data.role == "customer")
+        && !("twoFactorAuth" in request.resource.data)
+        && !("twoFactorEnabled" in request.resource.data)
+        && !("loyaltyPoints" in request.resource.data);
       allow update: if signedIn() && request.auth.uid == userId
-        && request.resource.data.role == resource.data.role;
-      // Shop admin profile edits, role field frozen.
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.get("loyaltyPoints", 0)
+             == resource.data.get("loyaltyPoints", 0)
+        && mfaMirrorUnchanged();
+      // Shop admin profile edits, role + MFA mirror fields frozen.
       allow update: if isShopAdmin() && !isSuperAdmin()
-        && request.resource.data.role == resource.data.role;
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.get("loyaltyPoints", 0)
+             == resource.data.get("loyaltyPoints", 0)
+        && mfaMirrorUnchanged();
       // Full write incl. role assignment: super_admin only.
       allow create, update, delete: if isSuperAdmin();
     }
@@ -106,6 +127,20 @@ service cloud.firestore {
     // Shop settings (settings/shop: delivery fee, QR images, payment
     // methods): public read so checkout can show them; settings:update is
     // shop_admin/super_admin only. Never store secrets in this collection.
+    // CMS appearance docs consumed by the storefront: menus + module
+    // toggles are public-read (labels/flags only, no secrets), admin write.
+    match /settings/menus {
+      allow read: if true;
+      allow write: if isShopAdmin();
+    }
+    match /settings/modules {
+      allow read: if true;
+      allow write: if isShopAdmin();
+    }
+    match /settings/theme {
+      allow read: if true;
+      allow write: if isShopAdmin();
+    }
     match /settings/{settingId} {
       allow read: if true;
       allow write: if isShopAdmin();
@@ -123,10 +158,13 @@ service cloud.firestore {
       allow delete: if isShopAdmin();
     }
 
-    // Reviews: public read; creation goes through POST /api/reviews
-    // (rate-limited, starts pending); moderation is order_staff+.
+    // Reviews: public read of APPROVED reviews only (pending/rejected
+    // stay private until moderation); creation goes through
+    // POST /api/reviews (rate-limited, starts pending, guest allowed);
+    // moderation/read-all is order_staff+.
     match /reviews/{reviewId} {
-      allow read: if true;
+      allow read: if ("status" in resource.data && resource.data.status == "approved")
+        || isOrderStaff();
       allow create, update: if isOrderStaff();
       allow delete: if isManager();
     }
@@ -189,8 +227,12 @@ service cloud.firestore {
       allow delete: if isManager();
     }
 
+    // CMS pages: public read of PUBLISHED pages only (storefront
+    // /pages/[slug], homepage + info-page overrides); drafts are
+    // manager-only. Public queries must constrain status == "published".
     match /pages/{pageId} {
-      allow read: if resource.data.status == "published" || isManager();
+      allow read: if ("status" in resource.data && resource.data.status == "published")
+        || isManager();
       allow write: if isManager();
     }
 
@@ -279,6 +321,58 @@ service cloud.firestore {
     }
     match /rateLimits/{bucketId} {
       allow read, write: if false;
+    }
+    // MFA TOTP secrets (AES-GCM encrypted) + recovery-code hashes.
+    // Server-only via Admin SDK; no client may read or write them.
+    match /mfaSecrets/{userId} {
+      allow read, write: if false;
+    }
+
+    // --- Advanced gaps: branches, loyalty, campaigns, stock alerts ------
+
+    // Branches/warehouses: public read (storefront pickup info; no
+    // secrets), inventory staff manage, manager+ delete. Branch stock
+    // allocation/transfers are server-validated (/api/branches/transfer).
+    match /branches/{branchId} {
+      allow read: if true;
+      allow create, update: if isInventoryStaff();
+      allow delete: if isManager();
+    }
+    // Stock transfers: written server-side in the transfer transaction.
+    match /stockTransfers/{transferId} {
+      allow read: if isInventoryStaff() || isFinanceStaff();
+      allow create, update, delete: if false;
+    }
+
+    // Loyalty ledger: owner + staff read; server-written only (earn on
+    // delivered, redeem/refund at checkout/cancel). Balance itself lives
+    // on users/{uid}.loyaltyPoints, frozen for clients above.
+    match /loyaltyLedger/{entryId} {
+      allow read: if signedIn() && "userId" in resource.data
+        && resource.data.userId == request.auth.uid;
+      allow read: if isOrderStaff() || isFinanceStaff();
+      allow create, update, delete: if false;
+    }
+
+    // Marketing campaigns: manager+ read (admin list), writes go through
+    // /api/campaigns(+/send) so segments/providers stay server-validated.
+    match /campaigns/{campaignId} {
+      allow read: if isManager();
+      allow create, update, delete: if false;
+    }
+    // Campaign queue contains recipient emails/phones: manager read only,
+    // server-written.
+    match /campaignQueue/{queueId} {
+      allow read: if isManager();
+      allow create, update, delete: if false;
+    }
+
+    // Back-in-stock alerts: signup + notify trigger are server routes
+    // (rate-limited / staff-guarded); contains customer email/phone.
+    match /stockAlerts/{alertId} {
+      allow read: if isManager() || isOrderStaff();
+      allow create, update: if false;
+      allow delete: if isShopAdmin();
     }
 
     // Deny all other access

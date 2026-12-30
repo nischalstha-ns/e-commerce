@@ -6,6 +6,7 @@ import { Button } from "@heroui/react";
 import { Heart, ShoppingCart, Trash2 } from "lucide-react";
 import toast from "react-hot-toast";
 import Header from "../components/Header.jsx";
+import { useModules } from "@/lib/cms/useStorefrontCms";
 import { useCartStore } from "@/lib/store/cartStore";
 import { useWishlistStore } from "@/lib/store/wishlistStore";
 import {
@@ -22,6 +23,7 @@ export default function WishlistPage() {
   const clearWishlist = useWishlistStore((s) => s.clearWishlist);
   const addItem = useCartStore((s) => s.addItem);
   const [mounted, setMounted] = useState(false);
+  const { modules, isLoading: modulesLoading } = useModules();
 
   useEffect(() => setMounted(true), []);
 
@@ -53,6 +55,19 @@ export default function WishlistPage() {
     });
     toast.success("Added to cart!");
   };
+
+  if (!modulesLoading && !modules.wishlist) {
+    return (
+      <div className="min-h-screen bg-white dark:bg-gray-900">
+        <Header />
+        <main className="container mx-auto px-4 py-16 text-center">
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-2">Wishlist is turned off</h1>
+          <p className="text-gray-600 dark:text-gray-400 mb-6">The shop has disabled the wishlist for now.</p>
+          <Button as={Link} href="/shop" color="primary" size="lg">Browse Products</Button>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-white dark:bg-gray-900">

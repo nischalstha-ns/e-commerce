@@ -1,6 +1,7 @@
 "use client";
 
 import { Star } from "lucide-react";
+import { reviewDisplayName, reviewIsVerified } from "@/lib/cms/storefront";
 
 /** Real reviews only — no sample reviews, no invented rating breakdown. */
 
@@ -40,18 +41,18 @@ export const ReviewCard = ({ review }) => (
       className="w-12 h-12 shrink-0 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 flex items-center justify-center font-bold"
       aria-hidden="true"
     >
-      {(review.userName || "C").trim().charAt(0).toUpperCase()}
+      {reviewDisplayName(review).charAt(0).toUpperCase()}
     </div>
     <div>
       <div className="flex flex-wrap items-center mb-1 gap-x-2">
         <h5 className="font-bold text-gray-900 dark:text-gray-100">
-          {review.userName || "Customer"}
+          {reviewDisplayName(review)}
         </h5>
         <Rating rating={review.rating} />
       </div>
-      {review.verified && (
+      {reviewIsVerified(review) && (
         <p className="text-sm text-green-600 dark:text-green-400 font-semibold mb-2">
-          Verified buyer
+          Verified purchase
         </p>
       )}
       {review.title && (

@@ -202,7 +202,7 @@ function PageBuilder() {
           <h1 className="text-3xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
             <LayoutTemplate className="w-7 h-7" /> Page Builder
           </h1>
-          <p className="text-gray-600 dark:text-gray-400 mt-1">Build shop pages from blocks — drag to reorder, preview live, publish when ready.</p>
+          <p className="text-gray-600 dark:text-gray-400 mt-1">Build shop pages from blocks — drag to reorder, preview live, publish when ready. Published pages render at /pages/[slug]; slug “home” becomes the homepage, and about/help/returns/shipping/contact override those info pages.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button onClick={() => setShowPreview((v) => !v)} className="flex items-center gap-2 px-3 py-2.5 bg-gray-100 dark:bg-gray-700 rounded-lg font-medium text-gray-800 dark:text-gray-100">

@@ -3,6 +3,9 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Header from "./Header.jsx";
+import CmsSections from "./CmsSections.jsx";
+import StorefrontFooter from "./StorefrontFooter.jsx";
+import { useHomepageCms, useModules } from "@/lib/cms/useStorefrontCms";
 import { useAuth } from "@/contexts/AuthContext";
 import { useHomepageSettings } from "@/lib/firestore/homepage/read";
 import { useProducts } from "@/lib/firestore/products/read";
@@ -11,7 +14,7 @@ import { Button, Card, CardBody, Input } from "@heroui/react";
 import LoadingSpinner from "./LoadingSpinner";
 import { ArrowRight, ChevronRight, Sparkles, TrendingUp, Zap } from "lucide-react";
 import ProductCard from "../shop/components/ProductCard";
-import { LOGO_IMAGE, PLACEHOLDER_IMAGE, formatRs, useShopSettings, whatsappLink } from "@/lib/storefront";
+import { PLACEHOLDER_IMAGE, formatRs, useShopSettings } from "@/lib/storefront";
 import toast from "react-hot-toast";
 
 export default function HomeContent() {
@@ -20,9 +23,11 @@ export default function HomeContent() {
   const { userRole, isLoading: authLoading } = useAuth();
   const router = useRouter();
   const { data: homepageSettings, isLoading: settingsLoading } = useHomepageSettings();
-  const { data: products } = useProducts();
+  const { data: products } = useProducts({ storefront: true }); // hides scheduled (future publishAt)
   const { data: categories } = useCategories();
   const { settings } = useShopSettings();
+  const { sections: cmsSections } = useHomepageCms();
+  const { modules } = useModules();
 
   useEffect(() => {
     setMounted(true);
@@ -157,7 +162,11 @@ export default function HomeContent() {
           { icon: "📱", title: "eSewa / FonePay / Khalti", description: "Pay easily with QR" },
           { icon: "↩️", title: "Easy Exchange", description: "Size or colour issue? Talk to us" }
         ];
-        const features = section.features || defaultFeatures;
+        const features = (section.features || defaultFeatures).filter((feature) => {
+          if (feature.title === "Home Delivery") return modules.delivery;
+          if (feature.title === "Cash on Delivery") return modules.cod;
+          return true;
+        });
         return (
           <section key="features" className="py-16 bg-white dark:bg-gray-900 border-y border-gray-100 dark:border-gray-800">
             <div className="container mx-auto px-6">
@@ -328,53 +337,16 @@ export default function HomeContent() {
   return (
     <main className="min-h-screen bg-white dark:bg-gray-900">
       <Header />
-      
-      {sectionOrder.map(sectionId => renderSection(sectionId))}
 
-      <footer className="bg-gray-900 dark:bg-black text-white">
-        <div className="container mx-auto px-6 py-16">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-            <div className="md:col-span-2">
-              <img className="h-12 mb-6 object-contain rounded-lg" src={LOGO_IMAGE} alt={settings.shopName} />
-              <p className="text-gray-400 mb-6 max-w-md">
-                {settings.description || `${settings.shopName} — quality fancy items with Cash on Delivery and easy QR payment across Nepal.`}
-              </p>
-              {(settings.phone || settings.email || settings.address) && (
-                <ul className="text-gray-400 space-y-2 text-sm">
-                  {settings.address && <li>{settings.address}</li>}
-                  {settings.phone && <li><a className="hover:text-white" href={`tel:${settings.phone}`}>{settings.phone}</a></li>}
-                  {settings.email && <li><a className="hover:text-white" href={`mailto:${settings.email}`}>{settings.email}</a></li>}
-                  {whatsappLink(settings) && (
-                    <li><a className="hover:text-white" href={whatsappLink(settings, `Namaste ${settings.shopName}`)} target="_blank" rel="noreferrer">Chat on WhatsApp</a></li>
-                  )}
-                </ul>
-              )}
-            </div>
-            <div>
-              <h3 className="font-bold text-white mb-4">Quick Links</h3>
-              <ul className="space-y-3 text-gray-400">
-                <li><a href="/shop" className="hover:text-white transition-colors">Shop</a></li>
-                <li><a href="/shop?sale=1" className="hover:text-white transition-colors">Sale</a></li>
-                <li><a href="/wishlist" className="hover:text-white transition-colors">Wishlist</a></li>
-                <li><a href="/track-order" className="hover:text-white transition-colors">Track Order</a></li>
-                <li><a href="/about" className="hover:text-white transition-colors">About Us</a></li>
-                <li><a href="/contact" className="hover:text-white transition-colors">Contact</a></li>
-              </ul>
-            </div>
-            <div>
-              <h3 className="font-bold text-white mb-4">Support</h3>
-              <ul className="space-y-3 text-gray-400">
-                <li><a href="/help" className="hover:text-white transition-colors">Help Center</a></li>
-                <li><a href="/returns" className="hover:text-white transition-colors">Returns</a></li>
-                <li><a href="/shipping" className="hover:text-white transition-colors">Shipping</a></li>
-              </ul>
-            </div>
-          </div>
-          <div className="border-t border-gray-800 mt-12 pt-8 text-center text-gray-400 text-sm">
-            <p>&copy; {new Date().getFullYear()} {settings.shopName}. All rights reserved.</p>
-          </div>
-        </div>
-      </footer>
+      {/* Published CMS homepage (slug home/homepage/index) replaces the
+          legacy homepage sections; otherwise legacy sections render. */}
+      {cmsSections.length > 0 ? (
+        <CmsSections sections={cmsSections} products={products || []} />
+      ) : (
+        sectionOrder.map((sectionId) => renderSection(sectionId))
+      )}
+
+      <StorefrontFooter />
     </main>
   );
 }

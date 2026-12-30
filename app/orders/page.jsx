@@ -6,6 +6,7 @@ import { useUserOrders } from "@/lib/firestore/orders/read";
 import { Card, CardBody, CardHeader, CircularProgress, Chip } from "@heroui/react";
 import { Package, Calendar, CreditCard, Truck } from "lucide-react";
 import Header from "../components/Header";
+import LoyaltyBalance from "../components/LoyaltyBalance";
 import { Providers } from "../providers";
 
 function OrdersContent() {
@@ -103,6 +104,10 @@ function OrdersContent() {
                 <div className="mb-6">
                     <h1 className="text-2xl font-bold mb-2">My Orders</h1>
                     <p className="text-gray-600">Track and manage your orders</p>
+                </div>
+
+                <div className="mb-6">
+                    <LoyaltyBalance showHistory />
                 </div>
 
                 {orders?.length === 0 ? (

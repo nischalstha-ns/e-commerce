@@ -8,6 +8,7 @@ export default function ShippingPage() {
   const { settings } = useShopSettings();
   return (
     <StorefrontInfoPage
+      cmsSlug="shipping"
       title="Shipping & Delivery"
       intro="We deliver to the district, city/area and landmark you give at checkout, and confirm every order by phone before dispatch."
     >

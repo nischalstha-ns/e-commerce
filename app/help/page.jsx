@@ -41,6 +41,7 @@ export default function HelpPage() {
   ];
   return (
     <StorefrontInfoPage
+      cmsSlug="help"
       title="Help Center"
       intro="Quick answers about ordering, payment, delivery and exchange."
     >

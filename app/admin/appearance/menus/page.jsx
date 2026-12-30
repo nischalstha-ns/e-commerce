@@ -13,7 +13,8 @@ import { normalizeMenus, validateMenuLink, moveMenuLink, DEFAULT_MENUS } from "@
 /**
  * Header/footer menu editor persisted to settings/menus
  * { header: MenuLink[], footer: MenuLink[] }. Published pages can be added
- * in one click. NOTE: settings/menus needs Firestore rules (separate).
+ * in one click (links to /pages/[slug]). Storefront header/footer
+ * consume this doc; missing doc falls back to DEFAULT_MENUS.
  */
 function MenuEditor({ title, links, onChange, pages }) {
   const [draft, setDraft] = useState({ label: "", url: "" });
@@ -78,7 +79,7 @@ function MenuEditor({ title, links, onChange, pages }) {
           <p className="text-xs text-gray-500 mb-1.5">Add a published page:</p>
           <div className="flex flex-wrap gap-1.5">
             {pages.map((p) => (
-              <button key={p.id} onClick={() => add({ label: p.title, url: `/${p.slug}` })}
+              <button key={p.id} onClick={() => add({ label: p.title, url: `/pages/${p.slug}` })}
                 className="px-2.5 py-1 bg-gray-100 dark:bg-gray-700 rounded-full text-xs font-medium">
                 + {p.title}
               </button>

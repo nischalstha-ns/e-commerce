@@ -7,6 +7,8 @@ export interface User {
   displayName: string;
   photoURL?: string;
   role: 'admin' | 'customer';
+  /** Server-written loyalty balance (earn on delivered, redeem at checkout). */
+  loyaltyPoints?: number;
   timestampCreate?: FirebaseTimestamp;
   timestampUpdate?: FirebaseTimestamp;
 }
@@ -33,6 +35,11 @@ export interface Product {
   brandId?: string;
   imageURLs: string[];
   status: ProductStatus;
+  /** Scheduled publishing: future ISO time hides product on storefront. */
+  publishAt?: string | null;
+  sizeChart?: { unit: string; columns: string[]; rows: string[][]; note?: string } | null;
+  /** Per-branch stock allocation {branchId: qty}; sum <= stock. */
+  branchStock?: Record<string, number>;
   timestampCreate: FirebaseTimestamp;
   timestampUpdate: FirebaseTimestamp;
 }

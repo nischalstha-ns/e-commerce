@@ -66,7 +66,10 @@ interface RootLayoutProps {
   children: ReactNode;
 }
 
-export default function RootLayout({ children }: RootLayoutProps): JSX.Element {
+export default async function RootLayout({ children }: RootLayoutProps): Promise<JSX.Element> {
+  // Per-request CSP nonce minted in middleware (x-nonce request header).
+  const { headers } = await import('next/headers');
+  const nonce = (await headers()).get('x-nonce') || undefined;
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
@@ -74,7 +77,7 @@ export default function RootLayout({ children }: RootLayoutProps): JSX.Element {
         <link rel="apple-touch-icon" href="/icon.svg" />
         <link rel="icon" href="/icon.svg" type="image/svg+xml" />
         <meta name="theme-color" content="#b91c1c" />
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdScript(organizationJsonLd()) }} />
+        <script type="application/ld+json" nonce={nonce} dangerouslySetInnerHTML={{ __html: jsonLdScript(organizationJsonLd()) }} />
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5" />
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`} suppressHydrationWarning>

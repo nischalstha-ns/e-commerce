@@ -11,6 +11,7 @@ import { useReviewStats } from "@/lib/firestore/reviews/read";
 import LoadingSpinner from "@/app/components/LoadingSpinner";
 import { fmtRs, toDate, downloadText, toCsv, inputCls, cardCls } from "../products/components/shared";
 import { resolveDateRange, aggregateOrders } from "@/lib/admin/analytics";
+import AiInsights from "../components/AiInsights";
 
 /**
  * True analytics: revenue counts DELIVERED orders only (cancelled/rejected/
@@ -129,6 +130,10 @@ export default function AnalyticsPage() {
     [orders, sales, start, end]
   );
   const lowStock = products.filter((p) => Number(p.stock) <= 5 && (p.status || "active") === "active");
+  // AI insights must see the same date range as the stats above, otherwise
+  // sales velocity (sold / periodDays) would be inflated by older sales.
+  const rangedOrders = orders.filter((o) => inRange(o.timestampCreate));
+  const rangedSales = sales.filter((s) => inRange(s.timestampCreate));
 
   const exportCsv = () =>
     downloadText(
@@ -202,6 +207,14 @@ export default function AnalyticsPage() {
             </div>
           ))}
         </div>
+
+        <AiInsights
+          days={stats.days}
+          products={products}
+          orders={rangedOrders}
+          sales={rangedSales}
+          periodDays={{ today: 1, "7d": 7, "30d": 30, "90d": 90 }[range] || Math.max(30, stats.days.length)}
+        />
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <section className={cardCls}>

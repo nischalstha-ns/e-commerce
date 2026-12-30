@@ -8,7 +8,7 @@ import {
   LayoutDashboard, Package, Tag, Layers, ShoppingCart, Users, Star, Folder,
   LogOut, BarChart3, Settings, Monitor, Home, FileText, Image as ImageIcon,
   TicketPercent, Database, ShieldCheck, History, MonitorSmartphone,
-  Wallet, LayoutTemplate, Palette, Menu as MenuIcon, Blocks,
+  Wallet, LayoutTemplate, Palette, Menu as MenuIcon, Blocks, Warehouse, Megaphone,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { signOut } from "firebase/auth";
@@ -55,6 +55,8 @@ export default function Sidebar() {
         { name: "Orders", link: "/admin/orders", icon: ShoppingCart, badge: counts.pendingOrders, badgeTitle: "Pending orders" },
         { name: "Customers", link: "/admin/customers", icon: Users },
         { name: "Coupons", link: "/admin/coupons", icon: TicketPercent },
+        { name: "Branches", link: "/admin/branches", icon: Warehouse },
+        { name: "Campaigns", link: "/admin/campaigns", icon: Megaphone },
         { name: "POS", link: "/admin/pos", icon: MonitorSmartphone },
         { name: "Reviews", link: "/admin/reviews", icon: Star, badge: counts.pendingReviews, badgeTitle: "Pending reviews" },
       ],
@@ -99,6 +101,8 @@ export default function Sidebar() {
         { name: "Orders", link: "/admin/orders", icon: ShoppingCart, badge: counts.pendingOrders, badgeTitle: "Pending orders" },
         { name: "Customers", link: "/admin/customers", icon: Users },
         { name: "Coupons", link: "/admin/coupons", icon: TicketPercent },
+        { name: "Branches", link: "/admin/branches", icon: Warehouse },
+        { name: "Campaigns", link: "/admin/campaigns", icon: Megaphone },
         { name: "POS", link: "/admin/pos", icon: MonitorSmartphone },
         { name: "Media", link: "/admin/media", icon: ImageIcon },
         { name: "Pages", link: "/admin/pages", icon: FileText },

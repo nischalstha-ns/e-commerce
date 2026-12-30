@@ -4,7 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { X, Plus, Upload, Trash2, ChevronLeft, ChevronRight, Star, Wand2, Save } from "lucide-react";
 import toast from "react-hot-toast";
 import { collection, addDoc, serverTimestamp } from "firebase/firestore";
-import { db } from "@/lib/firestore/firebase";
+import { auth, db } from "@/lib/firestore/firebase";
+import {
+  normalizePublishAt, parseSizeChart, sizeChartToText,
+} from "@/lib/shop/discovery";
 import {
   createNewProduct,
   updateProduct,
@@ -12,6 +15,7 @@ import {
   variantSku,
 } from "@/lib/firestore/products/write";
 import { inputCls, labelCls, fmtRs } from "./shared";
+import AiDescriptionButton from "../../components/AiDescriptionButton";
 
 const PRESET_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "Free Size", "28", "30", "32", "34", "36", "38", "40"];
 const PRESET_COLORS = ["Red", "Blue", "Green", "Yellow", "Black", "White", "Gray", "Pink", "Purple", "Orange", "Brown", "Navy", "Beige", "Maroon", "Cream"];
@@ -23,6 +27,7 @@ const emptyForm = (last = {}) => ({
   supplier: last.supplier || "", stock: "", categoryId: last.categoryId || "",
   brandId: last.brandId || "", description: "", tags: "", status: "active",
   featured: false, sizes: [], colors: [],
+  publishAt: "", sizeChartText: "", sizeChartUnit: "in", sizeChartNote: "",
 });
 
 function fromProduct(p) {
@@ -34,6 +39,13 @@ function fromProduct(p) {
     description: p.description || "", tags: (p.tags || []).join(", "),
     status: p.status || "active", featured: Boolean(p.featured),
     sizes: p.sizes || [], colors: p.colors || [],
+    publishAt: p.publishAt
+      ? new Date(typeof p.publishAt === "object" && p.publishAt.seconds
+          ? p.publishAt.seconds * 1000 : p.publishAt).toISOString().slice(0, 16)
+      : "",
+    sizeChartText: sizeChartToText(p.sizeChart),
+    sizeChartUnit: p.sizeChart?.unit || "in",
+    sizeChartNote: p.sizeChart?.note || "",
   };
 }
 
@@ -194,10 +206,21 @@ export default function ProductForm({ product, categories = [], brands = [], exi
     if (Number(form.salePrice) > 0 && Number(form.salePrice) >= Number(form.price))
       return toast.error("Sale price must be lower than price");
     if (skuTaken) return toast.error(`SKU ${effectiveSku} is already used — change it or clear for auto-SKU`);
+    let publishAt = null;
+    let sizeChart = null;
+    try {
+      publishAt = normalizePublishAt(form.publishAt);
+      sizeChart = parseSizeChart(form.sizeChartText, form.sizeChartUnit, form.sizeChartNote);
+    } catch (err) {
+      return toast.error(err.message);
+    }
     setSaving(true);
     try {
+      const { publishAt: _p, sizeChartText: _t, sizeChartUnit: _u, sizeChartNote: _n, ...restForm } = form;
       const data = {
-        ...form,
+        ...restForm,
+        publishAt,
+        sizeChart,
         sku: form.sku.trim(),
         categoryName, brandName,
         tags: form.tags.split(",").map((t) => t.trim()).filter(Boolean),
@@ -213,6 +236,22 @@ export default function ProductForm({ product, categories = [], brands = [], exi
         ? await updateProduct({ id: product.id, data: { ...data, sku: effectiveSku }, newImages: files })
         : await createNewProduct({ data, images: files });
       toast.success(isEdit ? "Product updated" : `Product added (${result.sku || effectiveSku})`);
+      // Back-in-stock: notify waiting customers when stock returns.
+      const newStock = variants.length ? variantStockTotal : Number(form.stock) || 0;
+      if (isEdit && Number(product.stock) <= 0 && newStock > 0) {
+        try {
+          const token = auth?.currentUser ? await auth.currentUser.getIdToken() : null;
+          const res = await fetch("/api/stock-alerts/trigger", {
+            method: "POST",
+            headers: { "Content-Type": "application/json",
+              ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+            body: JSON.stringify({ productId: product.id }),
+          });
+          const out = await res.json().catch(() => ({}));
+          if (res.ok && (out.notified || out.queued))
+            toast.success(`Back-in-stock alerts: notified ${out.notified}, queued ${out.queued}`);
+        } catch { /* alerts stay pending; admin can trigger from Campaigns */ }
+      }
       try {
         localStorage.setItem(LAST_KEY, JSON.stringify({
           categoryId: form.categoryId, brandId: form.brandId, supplier: form.supplier,
@@ -404,6 +443,14 @@ export default function ProductForm({ product, categories = [], brands = [], exi
                 <option value="archived">Archived</option>
               </select>
             </div>
+            <div>
+              <label className={labelCls}>Publish at (schedule, optional)</label>
+              <input type="datetime-local" className={inputCls} value={form.publishAt}
+                onChange={(e) => set("publishAt", e.target.value)} />
+              <p className="text-xs text-gray-500 mt-1">
+                Future date = hidden from shop/search until then. Empty = publish now.
+              </p>
+            </div>
             <div className="md:col-span-2">
               <label className={labelCls}>Tags / search keywords (comma separated)</label>
               <input className={inputCls} value={form.tags} onChange={(e) => set("tags", e.target.value)} placeholder="kurti, cotton, dashain offer" />
@@ -411,11 +458,32 @@ export default function ProductForm({ product, categories = [], brands = [], exi
             <div className="md:col-span-2">
               <label className={labelCls}>Description</label>
               <textarea rows={3} className={inputCls} value={form.description} onChange={(e) => set("description", e.target.value)} />
+              <AiDescriptionButton
+                form={form}
+                categoryName={categoryName}
+                brandName={brandName}
+                onApply={(text) => set("description", text)}
+              />
             </div>
             <label className="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
               <input type="checkbox" checked={form.featured} onChange={(e) => set("featured", e.target.checked)} />
               Featured product
             </label>
+            <div className="md:col-span-2">
+              <label className={labelCls}>Size chart (optional, one row per line, cells separated by |)</label>
+              <textarea rows={4} className={`${inputCls} font-mono text-sm`}
+                value={form.sizeChartText}
+                placeholder={"Size | Chest | Length\nS | 36 | 26\nM | 38 | 27\nL | 40 | 28"}
+                onChange={(e) => set("sizeChartText", e.target.value)} />
+              <div className="flex gap-2 mt-2">
+                <input className={`${inputCls} max-w-24`} value={form.sizeChartUnit}
+                  aria-label="Size chart unit" placeholder="in / cm"
+                  onChange={(e) => set("sizeChartUnit", e.target.value)} />
+                <input className={inputCls} value={form.sizeChartNote}
+                  aria-label="Size chart note" placeholder="Note e.g. Measure flat, allow 1 inch tolerance"
+                  onChange={(e) => set("sizeChartNote", e.target.value)} />
+              </div>
+            </div>
           </section>
 
           {/* Sizes / colors / variants */}

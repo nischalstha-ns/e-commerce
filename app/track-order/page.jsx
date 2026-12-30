@@ -7,6 +7,7 @@ import { Button, Input } from "@heroui/react";
 import { CheckCircle2, MessageCircle, PackageSearch } from "lucide-react";
 import toast from "react-hot-toast";
 import Header from "../components/Header.jsx";
+import { useModules } from "@/lib/cms/useStorefrontCms";
 import {
   formatRs,
   isValidNepalPhone,
@@ -75,6 +76,7 @@ async function lookupOrder(orderId, phone) {
 function TrackContent() {
   const searchParams = useSearchParams();
   const { settings } = useShopSettings();
+  const { modules } = useModules();
   const [orderId, setOrderId] = useState(searchParams?.get("orderId") || "");
   const [phone, setPhone] = useState(searchParams?.get("phone") || "");
   const [order, setOrder] = useState(null);
@@ -120,10 +122,9 @@ function TrackContent() {
 
   const status = String(order?.status || "pending").toLowerCase();
   const stepIndex = STATUS_INDEX[status] ?? 0;
-  const whatsapp = whatsappLink(
-    settings,
-    `Namaste ${settings.shopName}, please update me on order ${orderId.trim() || ""}. My mobile: ${phone.trim()}`
-  );
+  const whatsapp = modules.whatsapp
+    ? whatsappLink(settings, `Namaste ${settings.shopName}, please update me on order ${orderId.trim() || ""}. My mobile: ${phone.trim()}`)
+    : null;
 
   return (
     <div className="min-h-screen bg-white dark:bg-gray-900">

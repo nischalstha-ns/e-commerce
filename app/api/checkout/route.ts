@@ -4,6 +4,10 @@ import { getAdminDb, verifyRequestToken } from "@/lib/saas/firebase-admin";
 import { priceItems, normalizeNepalPhone, round2 } from "@/lib/saas/pricing";
 import { getShopSettings, computeDeliveryFee } from "@/lib/shop/settings";
 import { validateCoupon, normalizeCouponCode } from "@/lib/shop/coupons";
+import {
+  deductLoyaltyInTransaction, evaluateRedemption,
+  refundLoyaltyForCancelledOrder,
+} from "@/lib/shop/loyalty";
 import { clientIp, rateLimitAsync, readCappedJson } from "@/lib/security/rateLimit";
 import {
   createReservation, deriveIdempotencyKey, releaseReservation,
@@ -70,6 +74,25 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: coupon.reason || "Coupon not valid" }, { status: 400 });
       discount = coupon.discount;
     }
+    // Loyalty redemption (signed-in only, server-validated; deducted in a
+    // transaction right after the order doc exists, refunded if the
+    // Stripe session fails or the reservation sweep cancels the order).
+    const loyaltyRequested = Math.floor(Number(body.loyaltyPoints) || 0);
+    let loyaltyDiscount = 0;
+    let loyaltyRedeemed = 0;
+    if (loyaltyRequested > 0) {
+      if (!uid)
+        return NextResponse.json(
+          { error: "Sign in to redeem loyalty points" }, { status: 400 });
+      const userSnap = await db.collection("users").doc(uid).get();
+      const balance = Math.floor(Number(userSnap.data()?.loyaltyPoints) || 0);
+      const redemption = evaluateRedemption(balance, loyaltyRequested, subtotal - discount);
+      if (!redemption.valid)
+        return NextResponse.json({ error: redemption.reason }, { status: 400 });
+      loyaltyRedeemed = redemption.points;
+      loyaltyDiscount = redemption.discount;
+      discount = round2(discount + loyaltyDiscount);
+    }
     const deliveryFee = computeDeliveryFee(subtotal - discount, settings);
     const total = round2(subtotal - discount + deliveryFee);
 
@@ -84,7 +107,8 @@ export async function POST(request: NextRequest) {
     const ref = await db.collection("orders").add({
       userId: uid || null, guest: !uid, items: pricedItems,
       subtotal, discount, deliveryFee,
-      ...(couponCode ? { couponCode } : {}),
+      ...(couponCode ? { couponCode, couponDiscount: round2(discount - loyaltyDiscount) } : {}),
+      ...(loyaltyRedeemed ? { loyaltyRedeemed, loyaltyDiscount } : {}),
       total, totalAmount: total,
       customerInfo: {
         name: String(customerInfo?.name || "").slice(0, 120),
@@ -108,6 +132,24 @@ export async function POST(request: NextRequest) {
       timestampCreate: now, updatedAt: now,
     });
 
+    if (loyaltyRedeemed && uid) {
+      try {
+        await db.runTransaction(async (tx: any) => {
+          const userSnap = await tx.get(db.collection("users").doc(uid));
+          deductLoyaltyInTransaction(tx, db, {
+            uid, points: loyaltyRedeemed,
+            balance: Math.floor(Number(userSnap.data()?.loyaltyPoints) || 0),
+            orderRef: ref, now: new Date().toISOString(),
+          });
+        });
+      } catch (e: any) {
+        await ref.update({ status: "cancelled", paymentStatus: "failed",
+          loyaltyRedeemed: 0, updatedAt: new Date().toISOString() }).catch(() => {});
+        return NextResponse.json(
+          { error: e?.message || "Not enough loyalty points" }, { status: 400 });
+      }
+    }
+
     // Charge exactly the server total: discount/delivery as line items.
     // Stripe rejects negative line items, so a discounted order is charged
     // as one exact-total line; otherwise items + delivery are itemised.
@@ -129,6 +171,7 @@ export async function POST(request: NextRequest) {
         stockReservation: releaseReservation(reservation, "checkout session failed"),
         updatedAt: new Date().toISOString(),
       }).catch(() => {});
+      await refundLoyaltyForCancelledOrder(db, ref.id, uid || "guest").catch(() => {});
       throw e;
     }
     // Remember the session URL so an idempotent retry can return it.
@@ -136,9 +179,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       url, orderId: ref.id, id: ref.id,
       subtotal, discount, deliveryFee, total, paymentMethod: "stripe",
+      ...(loyaltyRedeemed ? { loyaltyRedeemed, loyaltyDiscount } : {}),
     });
   } catch (error: any) {
-    const client = /items|cart|available|price|stock|left of|coupon|option/i.test(error?.message || "");
+    const client = /items|cart|available|price|stock|left of|coupon|option|loyalty/i.test(error?.message || "");
     if (!client) console.error("Stripe checkout error:", error?.message || error);
     return NextResponse.json(
       { error: client ? error.message : error?.message === "STRIPE_SECRET_KEY is not configured" ? "Payment is not configured" : "Failed to create checkout session" },

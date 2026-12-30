@@ -20,16 +20,19 @@ import {
   whatsappLink,
 } from '@/lib/storefront';
 import ThemeToggle from './ThemeToggle';
+import LanguageToggle from './LanguageToggle';
+import { useTranslation } from '@/lib/hooks/useTranslation';
 
-const MENU = [
-  { name: 'Shop', link: '/shop' },
-  { name: 'New Arrivals', link: '/shop?sort=newest' },
-  { name: 'Sale', link: '/shop?sale=1' },
-  { name: 'Wishlist', link: '/wishlist' },
-  { name: 'Track Order', link: '/track-order' },
-  { name: 'About', link: '/about' },
-  { name: 'Contact', link: '/contact' },
-];
+// Known CMS menu labels translated via the existing i18n dictionary;
+// custom labels pass through unchanged.
+const MENU_LABEL_KEYS = {
+  Shop: 'navShop', 'New Arrivals': 'navNewArrivals', Sale: 'navSale',
+  Wishlist: 'navWishlist', 'Track Order': 'navTrackOrder',
+  About: 'navAbout', Contact: 'navContact', Cart: 'navCart',
+  Compare: 'navCompare',
+};
+import { MenuLinkItem } from './StorefrontFooter.jsx';
+import { useMenus, useModules } from '@/lib/cms/useStorefrontCms';
 
 function UserAvatar({ user }) {
   return (
@@ -49,6 +52,7 @@ function UserAvatar({ user }) {
 }
 
 function SearchBox({ autoFocus = false, onNavigate }) {
+  const t = useTranslation();
   const router = useRouter();
   const [term, setTerm] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -95,7 +99,7 @@ function SearchBox({ autoFocus = false, onNavigate }) {
             setOpen(true);
           }}
           onFocus={() => setOpen(true)}
-          placeholder="Search products..."
+          placeholder={t.searchPlaceholder || "Search products..."}
           aria-label="Search products"
           className="w-full pl-10 pr-4 py-2 border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
@@ -146,13 +150,22 @@ function SearchBox({ autoFocus = false, onNavigate }) {
 }
 
 export default function Header() {
+  const t = useTranslation();
+  const translateMenu = (item) => ({
+    ...item,
+    label: t[MENU_LABEL_KEYS[item.label]] || item.label,
+  });
   const { user, userRole, signOut, isLoading } = useAuth();
   const { settings } = useShopSettings();
+  const { menus } = useMenus();
+  const { modules } = useModules();
   const cartCount = useCartStore((s) => s.getTotalItems());
   const wishlistCount = useWishlistStore((s) => s.getTotalItems());
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const router = useRouter();
-  const whatsapp = whatsappLink(settings, `Namaste ${settings.shopName}, I have a question.`);
+  const whatsapp = modules.whatsapp
+    ? whatsappLink(settings, `Namaste ${settings.shopName}, I have a question.`)
+    : null;
 
   const handleLogout = useCallback(async () => {
     try {
@@ -191,14 +204,12 @@ export default function Header() {
           </Link>
 
           <div className="hidden xl:flex items-center space-x-6">
-            {MENU.map((item) => (
-              <Link
-                key={item.link}
-                href={item.link}
+            {menus.header.map((item) => (
+              <MenuLinkItem
+                key={item.id}
+                link={translateMenu(item)}
                 className="text-gray-700 dark:text-gray-300 hover:text-black dark:hover:text-white font-medium whitespace-nowrap"
-              >
-                {item.name}
-              </Link>
+              />
             ))}
           </div>
 
@@ -207,6 +218,7 @@ export default function Header() {
           </div>
 
           <div className="flex items-center space-x-1 sm:space-x-2">
+            <LanguageToggle />
             <ThemeToggle />
             {whatsapp && (
               <Button
@@ -222,23 +234,25 @@ export default function Header() {
                 <MessageCircle size={20} />
               </Button>
             )}
-            <Button
-              as={Link}
-              href="/wishlist"
-              variant="light"
-              isIconOnly
-              aria-label={`Wishlist (${wishlistCount})`}
-            >
-              <Badge content={wishlistCount} color="danger" size="sm" isInvisible={wishlistCount === 0}>
-                <Heart size={20} className="text-gray-700 dark:text-gray-300" />
-              </Badge>
-            </Button>
+            {modules.wishlist && (
+              <Button
+                as={Link}
+                href="/wishlist"
+                variant="light"
+                isIconOnly
+                aria-label={`${t.navWishlist || 'Wishlist'} (${wishlistCount})`}
+              >
+                <Badge content={wishlistCount} color="danger" size="sm" isInvisible={wishlistCount === 0}>
+                  <Heart size={20} className="text-gray-700 dark:text-gray-300" />
+                </Badge>
+              </Button>
+            )}
             <Button
               as={Link}
               href="/cart"
               variant="light"
               isIconOnly
-              aria-label={`Cart (${cartCount})`}
+              aria-label={`${t.navCart || 'Cart'} (${cartCount})`}
             >
               <Badge content={cartCount} color="danger" size="sm" isInvisible={cartCount === 0}>
                 <ShoppingCart size={20} className="text-gray-700 dark:text-gray-300" />
@@ -259,9 +273,11 @@ export default function Header() {
                   <DropdownItem key="orders" as={Link} href="/orders">
                     My Orders
                   </DropdownItem>
-                  <DropdownItem key="wishlist" as={Link} href="/wishlist">
-                    Wishlist
-                  </DropdownItem>
+                  {modules.wishlist ? (
+                    <DropdownItem key="wishlist" as={Link} href="/wishlist">
+                      Wishlist
+                    </DropdownItem>
+                  ) : null}
                   <DropdownItem key="profile" as={Link} href="/profile">
                     Profile
                   </DropdownItem>
@@ -292,17 +308,17 @@ export default function Header() {
                     onClick={handleLogout}
                     startContent={<LogOut size={16} />}
                   >
-                    Sign Out
+                    {t.signOut || 'Sign Out'}
                   </DropdownItem>
                 </DropdownMenu>
               </Dropdown>
             ) : (
               <div className="hidden md:flex items-center space-x-2">
                 <Button as={Link} href="/login" variant="light" size="sm">
-                  Sign In
+                  {t.signIn || 'Sign In'}
                 </Button>
                 <Button as={Link} href="/sign-up" color="primary" size="sm">
-                  Sign Up
+                  {t.signUp || 'Sign Up'}
                 </Button>
               </div>
             )}
@@ -327,15 +343,13 @@ export default function Header() {
               <SearchBox onNavigate={() => setIsMobileMenuOpen(false)} />
             </div>
             <div className="space-y-1">
-              {MENU.map((item) => (
-                <Link
-                  key={item.link}
-                  href={item.link}
+              {menus.header.map((item) => (
+                <MenuLinkItem
+                  key={item.id}
+                  link={translateMenu(item)}
                   className="block py-2 text-gray-700 dark:text-gray-300 font-medium"
                   onClick={() => setIsMobileMenuOpen(false)}
-                >
-                  {item.name}
-                </Link>
+                />
               ))}
             </div>
             <div className="border-t border-gray-200 dark:border-gray-700 pt-3 space-y-1">
@@ -358,7 +372,7 @@ export default function Header() {
                   }}
                   className="block w-full text-left py-2 text-red-600"
                 >
-                  Sign Out
+                  {t.signOut || 'Sign Out'}
                 </button>
               )}
             </div>

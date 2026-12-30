@@ -3,6 +3,11 @@ import { getAdminDb, verifyRequestToken } from "@/lib/saas/firebase-admin";
 import { priceItems, placeOrderTransaction, normalizeNepalPhone, round2 } from "@/lib/saas/pricing";
 import { getShopSettings, computeDeliveryFee, QR_PAYMENT_METHODS, PAYMENT_METHODS, PaymentMethod } from "@/lib/shop/settings";
 import { validateCoupon, normalizeCouponCode } from "@/lib/shop/coupons";
+import {
+  awardLoyaltyForDeliveredOrder, evaluateRedemption,
+  refundLoyaltyForCancelledOrder,
+} from "@/lib/shop/loyalty";
+import { normalizeModules } from "@/lib/cms/appearance";
 import { clientIp, rateLimitAsync, readCappedJson } from "@/lib/security/rateLimit";
 import { requirePermission } from "@/lib/security/serverGuard";
 import { hasPermission } from "@/lib/auth/permissions";
@@ -74,6 +79,17 @@ export async function POST(request: NextRequest) {
     }
 
     const settings = await getShopSettings(db);
+    // Module toggles enforced server-side too (client gates are UX only).
+    const modulesSnap = await db.collection("settings").doc("modules").get().catch(() => null);
+    const modules = normalizeModules(modulesSnap?.exists ? modulesSnap.data() : null);
+    if (!uid && !modules.guestCheckout)
+      return NextResponse.json({ error: "Please sign in to place an order" }, { status: 401 });
+    if (paymentMethod === "cod" && !modules.cod)
+      return NextResponse.json({ error: "Cash on delivery is not available" }, { status: 400 });
+    if ((body.couponCode || body.coupon) && !modules.coupons)
+      return NextResponse.json({ error: "Coupons are not available" }, { status: 400 });
+    if (Number(body.loyaltyPoints) > 0 && !modules.loyalty)
+      return NextResponse.json({ error: "Loyalty points are not available" }, { status: 400 });
     if (!settings.enabledPaymentMethods.includes(paymentMethod))
       return NextResponse.json({ error: "That payment method is not available" }, { status: 400 });
 
@@ -86,6 +102,24 @@ export async function POST(request: NextRequest) {
       if (!coupon.valid)
         return NextResponse.json({ error: coupon.reason || "Coupon not valid" }, { status: 400 });
       discount = coupon.discount;
+    }
+    // Loyalty redemption (signed-in only, server-validated against the
+    // stored balance; deducted atomically in placeOrderTransaction).
+    const loyaltyRequested = Math.floor(Number(body.loyaltyPoints) || 0);
+    let loyaltyDiscount = 0;
+    let loyaltyRedeemed = 0;
+    if (loyaltyRequested > 0) {
+      if (!uid)
+        return NextResponse.json(
+          { error: "Sign in to redeem loyalty points" }, { status: 400 });
+      const userSnap = await db.collection("users").doc(uid).get();
+      const balance = Math.floor(Number(userSnap.data()?.loyaltyPoints) || 0);
+      const redemption = evaluateRedemption(balance, loyaltyRequested, subtotal - discount);
+      if (!redemption.valid)
+        return NextResponse.json({ error: redemption.reason }, { status: 400 });
+      loyaltyRedeemed = redemption.points;
+      loyaltyDiscount = redemption.discount;
+      discount = round2(discount + loyaltyDiscount);
     }
     const deliveryFee = computeDeliveryFee(subtotal - discount, settings);
     const total = round2(subtotal - discount + deliveryFee);
@@ -112,7 +146,8 @@ export async function POST(request: NextRequest) {
       guest: !uid,
       items: pricedItems,
       subtotal, discount, deliveryFee,
-      ...(couponCode ? { couponCode } : {}),
+      ...(couponCode ? { couponCode, couponDiscount: round2(discount - loyaltyDiscount) } : {}),
+      ...(loyaltyRedeemed ? { loyaltyRedeemed, loyaltyDiscount } : {}),
       total, totalAmount: total,
       customerInfo: {
         name: name.slice(0, 120),
@@ -140,6 +175,7 @@ export async function POST(request: NextRequest) {
     };
     const id = await placeOrderTransaction(db, {
       order, pricedItems, couponCode, expectedDiscount: discount,
+      ...(loyaltyRedeemed && uid ? { loyalty: { uid, points: loyaltyRedeemed } } : {}),
     });
 
     // Auditable stock movements (best-effort: the order is already
@@ -156,13 +192,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true, id, orderId: id,
       subtotal, discount, deliveryFee, total,
+      ...(loyaltyRedeemed ? { loyaltyRedeemed, loyaltyDiscount } : {}),
       couponCode: couponCode || undefined,
       paymentMethod, paymentStatus: order.paymentStatus, status: "pending",
       trackUrl: `/track-order?orderId=${id}`,
     });
   } catch (e: any) {
     const msg = e?.message || "Failed to place order";
-    const client = /items|cart|available|price|stock|left of|coupon|option/i.test(msg);
+    const client = /items|cart|available|price|stock|left of|coupon|option|loyalty/i.test(msg);
     if (!client) console.error("Order error:", msg);
     return NextResponse.json(
       { error: client ? msg : "Failed to place order" },
@@ -223,6 +260,18 @@ export async function PATCH(request: NextRequest) {
       updated = next;
     });
 
+    // Loyalty: earn on delivery, refund redemption on cancellation.
+    // Both are idempotent (deterministic ledger ids + order flags).
+    let loyaltyPointsEarned = 0;
+    let loyaltyRefunded = 0;
+    try {
+      if (to === "delivered")
+        loyaltyPointsEarned = await awardLoyaltyForDeliveredOrder(db, orderId, actor.uid);
+      if (to === "cancelled")
+        loyaltyRefunded = await refundLoyaltyForCancelledOrder(db, orderId, actor.uid);
+    } catch (e: any) {
+      console.error("Loyalty update failed for order", orderId, e?.message || e);
+    }
     if (body.paymentStatus === "paid" && updated) {
       // Ledger entry keyed by order+method: re-marking paid cannot double-post.
       const entry = buildLedgerEntry({
@@ -243,6 +292,8 @@ export async function PATCH(request: NextRequest) {
       success: true, orderId,
       status: updated?.status, paymentStatus: updated?.paymentStatus,
       ...(updated?.restockRequired ? { restockRequired: true } : {}),
+      ...(loyaltyPointsEarned ? { loyaltyPointsEarned } : {}),
+      ...(loyaltyRefunded ? { loyaltyRefunded } : {}),
     });
   } catch (e: any) {
     const status = Number(e?.status) || 500;
@@ -280,6 +331,7 @@ export async function GET(request: NextRequest) {
         paymentStatus: order.paymentStatus === "pending_verification"
           ? order.paymentStatus : "failed",
       });
+      await refundLoyaltyForCancelledOrder(db, doc.id, "system").catch(() => {});
       expiredIds.push(doc.id);
     }
     return NextResponse.json({ success: true, expired: expiredIds.length, orderIds: expiredIds });

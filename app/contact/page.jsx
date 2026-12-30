@@ -6,11 +6,13 @@ import { Mail, MapPin, MessageCircle, Phone } from "lucide-react";
 import toast from "react-hot-toast";
 import StorefrontInfoPage, { InfoSection } from "../components/StorefrontInfoPage.jsx";
 import { isValidNepalPhone, useShopSettings, whatsappLink } from "@/lib/storefront";
+import { useModules } from "@/lib/cms/useStorefrontCms";
 
 export default function ContactPage() {
   const { settings } = useShopSettings();
   const [form, setForm] = useState({ name: "", phone: "", message: "" });
-  const whatsapp = whatsappLink(settings);
+  const { modules } = useModules();
+  const whatsapp = modules.whatsapp ? whatsappLink(settings) : null;
 
   const submit = (e) => {
     e.preventDefault();
@@ -29,7 +31,7 @@ export default function ContactPage() {
     ]
       .filter(Boolean)
       .join("\n");
-    const link = whatsappLink(settings, text);
+    const link = modules.whatsapp ? whatsappLink(settings, text) : null;
     if (link) {
       window.open(link, "_blank", "noreferrer");
       return;
@@ -47,6 +49,7 @@ export default function ContactPage() {
 
   return (
     <StorefrontInfoPage
+      cmsSlug="contact"
       title="Contact Us"
       intro={`Questions about a product, size, delivery or your order? Message ${settings.shopName} — WhatsApp is usually fastest.`}
     >

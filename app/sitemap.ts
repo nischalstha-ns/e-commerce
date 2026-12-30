@@ -1,5 +1,6 @@
 import type { MetadataRoute } from "next";
 import { siteBaseUrl } from "@/lib/shop/settings";
+import { isLivePage, isLiveProduct } from "@/lib/shop/discovery";
 
 export const revalidate = 3600;
 
@@ -26,14 +27,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   try {
     const { getAdminDb } = await import("@/lib/saas/firebase-admin");
     const db = await getAdminDb();
-    const [products, categories] = await Promise.all([
+    const [products, categories, pages] = await Promise.all([
       db.collection("products").where("status", "==", "active").limit(1000).get()
         .catch(() => db.collection("products").limit(1000).get()),
       db.collection("categories").limit(200).get().catch(() => null),
+      db.collection("pages").where("status", "==", "published").limit(200).get().catch(() => null),
     ]);
     for (const doc of products.docs) {
       const p = doc.data();
-      if (p.status && p.status !== "active") continue;
+      if (!isLiveProduct(p)) continue; // hides scheduled (future publishAt)
       entries.push({
         url: `${base}/product/${doc.id}`,
         lastModified: p.timestampUpdate?.toDate?.() || p.updatedAt || new Date(),
@@ -48,6 +50,17 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         changeFrequency: "weekly",
         priority: 0.7,
       });
+    if (pages) for (const doc of pages.docs) {
+      if (!isLivePage(doc.data())) continue; // scheduled pages stay out
+      const slug = String(doc.data().slug || "").trim();
+      if (!/^[a-z0-9-]+$/.test(slug)) continue;
+      entries.push({
+        url: `${base}/pages/${slug}`,
+        lastModified: doc.data().updatedAt?.toDate?.() || new Date(),
+        changeFrequency: "monthly",
+        priority: 0.5,
+      });
+    }
   } catch { /* static entries only */ }
   return entries;
 }

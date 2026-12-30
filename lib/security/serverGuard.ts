@@ -7,8 +7,9 @@
 // falling back to the custom claim `role` when the doc has none. Both are
 // normalised through the RBAC matrix in lib/auth/permissions.ts.
 import { NextResponse } from 'next/server';
-import { hasPermission } from '../auth/permissions';
+import { hasPermission, isStaffRole } from '../auth/permissions';
 import { actorFromClaims, bearerToken, ServerActor } from './actor';
+import { stepUpTokenFromCookieHeader, verifyStepUpToken } from './mfa/crypto';
 
 export { actorFromClaims, bearerToken };
 export type { ServerActor };
@@ -74,10 +75,38 @@ export type GuardResult =
   | { actor?: undefined; response: NextResponse };
 
 /**
+ * MFA step-up state for an actor (admin MFA design):
+ *  - `required`: staff role AND TOTP enrolled (mfaSecrets/{uid}.enabled —
+ *    Firestore truth, never the client-visible users-doc mirror).
+ *  - `verified`: request carries the HMAC-signed `mfa-verified` cookie
+ *    minted by POST /api/auth/mfa {action:"verify"}, bound to this uid
+ *    and this login's auth_time (a fresh login invalidates it).
+ * Customers are never required to step up, even if they enrolled.
+ * Throws if the enrollment lookup fails — callers decide fail-open/closed.
+ */
+export async function mfaStepUpState(
+  request: Request, actor: ServerActor,
+): Promise<{ required: boolean; verified: boolean }> {
+  if (!isStaffRole(actor.role)) return { required: false, verified: false };
+  const { isMfaEnrolled } = await import('./mfa/store');
+  const required = await isMfaEnrolled(actor.uid);
+  if (!required) return { required: false, verified: false };
+  const token = stepUpTokenFromCookieHeader(request.headers.get('cookie'));
+  return { required, verified: verifyStepUpToken(token, actor.uid, actor.authTime) };
+}
+
+/**
  * Guard helper for API routes:
  *   const guard = await requirePermission(request, 'orders:update');
  *   if (guard.response) return guard.response;
  *   const { actor } = guard;
+ *
+ * MFA-enrolled staff must also have completed the TOTP step-up for this
+ * login; otherwise 403 { code: "MFA_REQUIRED" } (client prompts for the
+ * code, POSTs /api/auth/mfa verify, then retries). If enrollment cannot
+ * be determined we fail CLOSED (503) rather than silently skipping MFA.
+ * MFA management routes use requireAuth (not this guard) so an enrolled
+ * admin can always reach the verify endpoint — no deadlock.
  */
 export async function requirePermission(
   request: Request, permission: string,
@@ -87,6 +116,28 @@ export async function requirePermission(
     return { response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
   if (!hasPermission(actor.role, permission))
     return { response: NextResponse.json({ error: 'Forbidden' }, { status: 403 }) };
+  if (isStaffRole(actor.role)) {
+    let state: { required: boolean; verified: boolean };
+    try {
+      state = await mfaStepUpState(request, actor);
+    } catch (e: any) {
+      console.error('MFA enrollment check failed:', e?.message || e);
+      return {
+        response: NextResponse.json(
+          { error: 'MFA check unavailable', code: 'MFA_CHECK_UNAVAILABLE' },
+          { status: 503 },
+        ),
+      };
+    }
+    if (state.required && !state.verified) {
+      return {
+        response: NextResponse.json(
+          { error: 'MFA verification required', code: 'MFA_REQUIRED' },
+          { status: 403 },
+        ),
+      };
+    }
+  }
   return { actor };
 }
 

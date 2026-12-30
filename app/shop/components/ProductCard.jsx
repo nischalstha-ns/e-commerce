@@ -1,11 +1,13 @@
 "use client";
 
-import { ShoppingCart, Heart } from "lucide-react";
+import { ShoppingCart, Heart, Scale } from "lucide-react";
 import { useState } from "react";
 import toast from "react-hot-toast";
 import Link from "next/link";
 import { useCartStore } from "@/lib/store/cartStore";
 import { useWishlistStore } from "@/lib/store/wishlistStore";
+import { useCompareStore } from "@/lib/store/compareStore";
+import { useTranslation } from "@/lib/hooks/useTranslation";
 import {
   PLACEHOLDER_IMAGE,
   effectivePrice,
@@ -17,11 +19,15 @@ import {
   variantSkuFor,
 } from "@/lib/storefront";
 import { Rating } from "./ProductReviews";
+import { useModules } from "@/lib/cms/useStorefrontCms";
 
 export default function ProductCard({ product, variant = "default" }) {
   const addItem = useCartStore((s) => s.addItem);
   const toggleWishlist = useWishlistStore((s) => s.toggleItem);
   const isWishlisted = useWishlistStore((s) => s.isWishlisted(product.id));
+  const toggleCompare = useCompareStore((s) => s.toggleItem);
+  const isComparing = useCompareStore((s) => s.isComparing(product.id));
+  const t = useTranslation();
   const [imgError, setImgError] = useState(false);
 
   const price = Number(product.price) || 0;
@@ -33,6 +39,7 @@ export default function ProductCard({ product, variant = "default" }) {
   const { sizes, colors, variants } = variantOptions(product);
   const needsOptions = sizes.length > 0 || colors.length > 0;
   const rating = ratingSummary([], product);
+  const { modules } = useModules();
 
   const handleAddToCart = () => {
     if (stock <= 0) return;
@@ -72,13 +79,42 @@ export default function ProductCard({ product, variant = "default" }) {
     toast.success(isWishlisted ? "Removed from wishlist" : "Added to wishlist");
   };
 
+  const handleCompare = () => {
+    const result = toggleCompare({
+      id: product.id, name: product.name, price,
+      salePrice: onSale ? Number(product.salePrice) : null,
+      imageURL: image, stock,
+      categoryName: product.categoryName || "",
+      brandName: product.brandName || product.brand || "",
+      sizes, colors, sku: product.sku || null,
+      rating: product.rating || 0, reviewCount: product.reviewCount || 0,
+      description: product.description || "",
+    });
+    toast[result === "full" ? "error" : "success"](
+      result === "full" ? "Compare holds up to 4 products"
+        : result === "added" ? "Added to compare" : "Removed from compare");
+  };
+
+  const compareButton = (className) => (
+    <button
+      type="button"
+      onClick={handleCompare}
+      aria-label={isComparing ? "Remove from compare" : "Add to compare"}
+      aria-pressed={isComparing}
+      title={t.navCompare || "Compare"}
+      className={className}
+    >
+      <Scale className={`w-5 h-5 ${isComparing ? "text-blue-600" : "text-gray-500 dark:text-gray-400"}`} />
+    </button>
+  );
+
   const addButton = (className) =>
     needsOptions ? (
       <Link
         href={`/product/${product.id}`}
         className={`${className} inline-flex items-center justify-center`}
       >
-        Choose size / colour
+        {t.chooseOptions || "Choose size / colour"}
       </Link>
     ) : (
       <button
@@ -88,11 +124,11 @@ export default function ProductCard({ product, variant = "default" }) {
         className={`${className} inline-flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed`}
       >
         <ShoppingCart className="w-4 h-4 mr-2" />
-        {stock <= 0 ? "Sold Out" : "Add to cart"}
+        {stock <= 0 ? (t.soldOut || "Sold Out") : (t.addToCart || "Add to cart")}
       </button>
     );
 
-  const wishlistButton = (className) => (
+  const wishlistButton = (className) => modules.wishlist ? (
     <button
       type="button"
       onClick={handleWishlist}
@@ -104,7 +140,7 @@ export default function ProductCard({ product, variant = "default" }) {
         className={`w-5 h-5 ${isWishlisted ? "text-red-500 fill-current" : "text-gray-500 dark:text-gray-400"}`}
       />
     </button>
-  );
+  ) : null;
 
   const priceBlock = (sizeClass) => (
     <div className="flex items-center flex-wrap gap-x-2">
@@ -148,15 +184,15 @@ export default function ProductCard({ product, variant = "default" }) {
             {product.description}
           </p>
           <div className="flex items-center flex-wrap gap-x-4 gap-y-2 mb-3">
-            {rating ? (
+            {modules.reviews && (rating ? (
               <Rating rating={rating.average} ratingCount={rating.count} />
             ) : (
               <span className="text-sm text-gray-400">No reviews yet</span>
-            )}
+            ))}
             <span
               className={`text-sm font-semibold ${stock > 0 ? "text-green-600 dark:text-green-400" : "text-red-600"}`}
             >
-              {stock > 0 ? "In Stock" : "Out of Stock"}
+              {stock > 0 ? (t.inStock || "In Stock") : (t.outOfStock || "Out of Stock")}
             </span>
             {(sizes.length > 0 || colors.length > 0) && (
               <span className="text-sm text-gray-500">
@@ -171,6 +207,9 @@ export default function ProductCard({ product, variant = "default" }) {
                 "bg-blue-600 dark:bg-blue-700 text-white font-semibold px-4 py-2 rounded-lg hover:bg-blue-700 text-sm"
               )}
               {wishlistButton(
+                "border border-gray-300 dark:border-gray-600 px-3 py-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"
+              )}
+              {compareButton(
                 "border border-gray-300 dark:border-gray-600 px-3 py-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"
               )}
             </div>
@@ -218,17 +257,20 @@ export default function ProductCard({ product, variant = "default" }) {
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-2 line-clamp-2">
           {product.description}
         </p>
-        {rating ? (
+        {modules.reviews && (rating ? (
           <Rating rating={rating.average} ratingCount={rating.count} />
         ) : (
           <span className="text-xs text-gray-400">No reviews yet</span>
-        )}
+        ))}
       </div>
       <div className="mt-4 flex items-center justify-between gap-2">
         {addButton(
           "bg-blue-600 dark:bg-blue-700 text-white px-4 py-2 rounded-lg font-semibold text-sm hover:bg-blue-700"
         )}
-        {wishlistButton("p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700")}
+        <span className="flex items-center">
+          {compareButton("p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700")}
+          {wishlistButton("p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700")}
+        </span>
       </div>
     </div>
   );

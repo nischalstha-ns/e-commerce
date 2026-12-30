@@ -12,8 +12,8 @@ import { MODULE_DEFS, normalizeModules } from "@/lib/cms/appearance";
 
 /**
  * Module toggles persisted to settings/modules { modules: {key: bool} }.
- * Storefront/admin features should read this doc to gate themselves.
- * NOTE: settings/modules needs Firestore rules (separate).
+ * Storefront features read this doc to gate themselves (reviews,
+ * wishlist, WhatsApp, coupons, COD, guest checkout, delivery...).
  */
 export default function ModulesPage() {
   const [modules, setModules] = useState(null);

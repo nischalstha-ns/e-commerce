@@ -27,6 +27,9 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 import Header from "../components/Header";
+import LoyaltyBalance, { useLoyaltyBalance } from "../components/LoyaltyBalance";
+import { useModules } from "@/lib/cms/useStorefrontCms";
+import { checkoutGates } from "@/lib/cms/storefront";
 
 const PAYMENT_METHODS = [
   { value: "cod", label: "Cash on Delivery", hint: "Pay cash when your order arrives", icon: Banknote },
@@ -39,10 +42,13 @@ export default function CheckoutPage() {
   const { user } = useAuth();
   const { items, clearCart } = useCartStore();
   const { settings } = useShopSettings();
+  const { modules, isLoading: modulesLoading } = useModules();
+  const gates = checkoutGates(modules);
   const [mounted, setMounted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [placed, setPlaced] = useState(null);
   const [errors, setErrors] = useState({});
+  const loyalty = useLoyaltyBalance();
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -55,6 +61,7 @@ export default function CheckoutPage() {
     paymentMethod: "cod",
     paymentReference: "",
     couponCode: "",
+    loyaltyPoints: "",
   });
 
   useEffect(() => {
@@ -80,11 +87,13 @@ export default function CheckoutPage() {
       ),
     [items]
   );
-  const delivery = deliveryFor(subtotal, settings);
+  const delivery = gates.delivery ? deliveryFor(subtotal, settings) : { fee: 0, threshold: 0, remainingForFree: 0, isFree: true };
   const total = subtotal + delivery.fee;
-  const availableMethods = settings.enabledPaymentMethods
-    ? PAYMENT_METHODS.filter((m) => settings.enabledPaymentMethods.includes(m.value))
-    : PAYMENT_METHODS;
+  const availableMethods = PAYMENT_METHODS.filter(
+    (m) =>
+      (gates.cod || m.value !== "cod") &&
+      (!settings.enabledPaymentMethods || settings.enabledPaymentMethods.includes(m.value))
+  );
   const selectedPayment = PAYMENT_METHODS.find((m) => m.value === form.paymentMethod);
   const qrUrl = selectedPayment?.qrKey ? settings[selectedPayment.qrKey] : "";
   const payId = selectedPayment?.idKey ? settings[selectedPayment.idKey] : "";
@@ -98,7 +107,7 @@ export default function CheckoutPage() {
       setForm((f) => ({ ...f, paymentMethod: availableMethods[0].value }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.enabledPaymentMethods]);
+  }, [settings.enabledPaymentMethods, gates.cod]);
 
   const set = (field) => (e) => {
     setForm((f) => ({ ...f, [field]: e.target.value }));
@@ -168,7 +177,9 @@ export default function CheckoutPage() {
             items: orderItems,
             customerEmail: customerInfo.email,
             customerInfo,
-            couponCode: form.couponCode.trim().toUpperCase() || undefined,
+            couponCode: gates.coupons ? form.couponCode.trim().toUpperCase() || undefined : undefined,
+          loyaltyPoints: gates.loyalty && Number(form.loyaltyPoints) > 0 ? Math.floor(Number(form.loyaltyPoints)) : undefined,
+            loyaltyPoints: gates.loyalty && Number(form.loyaltyPoints) > 0 ? Math.floor(Number(form.loyaltyPoints)) : undefined,
             deliveryFee: delivery.fee,
           }),
         });
@@ -192,7 +203,8 @@ export default function CheckoutPage() {
           customerInfo,
           paymentMethod: form.paymentMethod,
           paymentReference: form.paymentReference.trim() || undefined,
-          couponCode: form.couponCode.trim().toUpperCase() || undefined,
+          couponCode: gates.coupons ? form.couponCode.trim().toUpperCase() || undefined : undefined,
+          loyaltyPoints: gates.loyalty && Number(form.loyaltyPoints) > 0 ? Math.floor(Number(form.loyaltyPoints)) : undefined,
           deliveryFee: delivery.fee,
           subtotal,
           total,
@@ -220,6 +232,7 @@ export default function CheckoutPage() {
         id: data.id || data.orderId || "",
         total: Number(data.total) > 0 ? Number(data.total) : total,
         discount: Number(data.discount) || 0,
+        loyaltyRedeemed: Number(data.loyaltyRedeemed) || 0,
         deliveryFee: Number(data.deliveryFee) || 0,
         phone,
         paymentMethod: form.paymentMethod,
@@ -244,10 +257,10 @@ export default function CheckoutPage() {
   }
 
   if (placed) {
-    const confirmLink = whatsappLink(
+    const confirmLink = gates.whatsapp ? whatsappLink(
       settings,
       `Namaste ${settings.shopName}, I just placed order ${placed.id || ""} (${formatRs(placed.total)}). My mobile: ${placed.phone}. Please confirm.`
-    );
+    ) : null;
     return (
       <div className="min-h-screen bg-white dark:bg-gray-900">
         <Header />
@@ -264,7 +277,7 @@ export default function CheckoutPage() {
           <p className="text-gray-600 dark:text-gray-400 mt-2">
             Total: <span className="font-semibold">{formatRs(placed.total)}</span>
             {placed.discount > 0 && (
-              <span className="text-green-600"> (coupon saved {formatRs(placed.discount)})</span>
+              <span className="text-green-600"> (saved {formatRs(placed.discount)}{placed.loyaltyRedeemed ? ` incl. ${placed.loyaltyRedeemed} loyalty points` : ""})</span>
             )}
             {placed.paymentMethod === "cod"
               ? " — please keep cash ready on delivery."
@@ -324,6 +337,31 @@ export default function CheckoutPage() {
     );
   }
 
+  if (!modulesLoading && !gates.guestCheckout && !user) {
+    return (
+      <div className="min-h-screen bg-white dark:bg-gray-900">
+        <Header />
+        <div className="container mx-auto px-4 py-16 max-w-xl text-center">
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+            Please sign in to check out
+          </h1>
+          <p className="text-gray-600 dark:text-gray-400 mb-6">
+            Guest checkout is turned off — sign in or create an account to place your order.
+            Your cart is saved.
+          </p>
+          <div className="flex gap-3 justify-center">
+            <Button as={Link} href="/login?redirect=/checkout" color="primary" size="lg">
+              Sign In
+            </Button>
+            <Button as={Link} href="/sign-up?redirect=/checkout" variant="bordered" size="lg">
+              Create Account
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const fieldError = (field) =>
     errors[field] ? <p className="text-sm text-red-600 mt-1">{errors[field]}</p> : null;
 
@@ -344,7 +382,7 @@ export default function CheckoutPage() {
               <div className="flex items-center gap-2 mb-4">
                 <Truck className="w-5 h-5 text-blue-600" />
                 <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100">
-                  Delivery Information
+                  {gates.delivery ? "Delivery Information" : "Your Information (pickup from shop)"}
                 </h2>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -551,6 +589,7 @@ export default function CheckoutPage() {
                 })}
               </div>
 
+              {gates.coupons && (
               <div className="mb-5">
                 <Input
                   label="Coupon Code (optional)"
@@ -564,6 +603,36 @@ export default function CheckoutPage() {
                   Discount is calculated by the shop and shown in your order confirmation.
                 </p>
               </div>
+              )}
+
+              {gates.loyalty && user && loyalty && (
+              <div className="mb-5 space-y-3">
+                <LoyaltyBalance />
+                <Input
+                  label="Redeem loyalty points (optional)"
+                  placeholder={loyalty.balance >= loyalty.minRedeemPoints
+                    ? `Min ${loyalty.minRedeemPoints}, max 20% of order`
+                    : `Earn ${loyalty.minRedeemPoints}+ points to redeem`}
+                  type="number"
+                  min="0"
+                  max={loyalty.balance}
+                  isDisabled={loyalty.balance < loyalty.minRedeemPoints}
+                  value={form.loyaltyPoints}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, loyaltyPoints: e.target.value }))
+                  }
+                />
+                <p className="text-xs text-gray-400">
+                  1 point = Rs. 1. Points are checked and deducted by the shop
+                  when the order is placed, and refunded if it is cancelled.
+                </p>
+              </div>
+              )}
+              {gates.loyalty && !user && (
+                <p className="text-xs text-gray-400 mb-5">
+                  Sign in to earn and redeem loyalty points.
+                </p>
+              )}
 
               <div className="border-t border-gray-200 dark:border-gray-700 pt-4 space-y-2">
                 <div className="flex justify-between text-gray-700 dark:text-gray-300">
@@ -571,7 +640,7 @@ export default function CheckoutPage() {
                   <span>{formatRs(subtotal)}</span>
                 </div>
                 <div className="flex justify-between text-gray-700 dark:text-gray-300">
-                  <span>Delivery</span>
+                  <span>{gates.delivery ? "Delivery" : "Pickup"}</span>
                   <span className={delivery.fee ? "" : "text-green-600"}>
                     {delivery.fee ? formatRs(delivery.fee) : "Free"}
                   </span>

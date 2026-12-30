@@ -21,9 +21,41 @@ Export is admin-only and bounded; the file contains customer order data —
 treat it as sensitive. Restore validation is **dry-run only** (checksum +
 schema, no writes), so a bad file or hijacked session cannot wipe data here.
 
+## Admin MFA (TOTP)
+Authenticator-app TOTP (RFC 6238, server-side, no extra dependency) via
+`/api/auth/mfa`; profile UI in `TwoFactorAuthModal`. Secrets are
+AES-256-GCM encrypted in server-only `mfaSecrets/{uid}` (rules deny all
+client access) with `MFA_ENCRYPTION_KEY` (fallback: derived from the
+Firebase Admin key + warning — set the env var in production). The
+`users/{uid}.twoFactorAuth` field is a display mirror only and is frozen
+for client writes in rules. Verification uses a ±1-step window with a
+transactional replay guard (`lastUsedCounter`); recovery codes are
+single-use scrypt hashes shown once. Disable requires a valid
+code/recovery code or password re-auth. Attempts are rate-limited
+(5/5 min per account) and audit-logged (`auditLogs`, `mfa.*`).
+
+Login step-up: staff/admin accounts with MFA enrolled must verify a code
+per login. `POST /api/auth/mfa {action:"verify"}` mints an HMAC-signed
+httpOnly `mfa-verified` cookie bound to uid + the ID token's `auth_time`
+(fresh login invalidates it; 12 h TTL). `requirePermission` in
+`lib/security/serverGuard.ts` returns `403 MFA_REQUIRED` for enrolled
+staff without it (fail-closed 503 if enrollment cannot be checked); the
+session route reports `mfaRequired/mfaVerified` so the client prompts
+immediately, and middleware bounces `/admin` to that prompt via a
+non-secret `mfa-enrolled` hint cookie (UX only, not the boundary).
+Customers may enroll but are never step-up-gated. Deploying
+`firestore.rules` is required for the `mfaSecrets`/mirror protections.
+
 ## Headers / platform
-`next.config.js` sets CSP, `X-Frame-Options: DENY`, HSTS, nosniff,
-Referrer-Policy, Permissions-Policy, and `no-store` on `/api/*`.
+CSP is set per-request by `middleware.ts` (`lib/security/csp.ts`):
+`script-src` uses a random nonce + `'strict-dynamic'` — no
+`'unsafe-inline'` scripts (dev adds `'unsafe-eval'` for HMR only).
+`style-src` keeps `'unsafe-inline'` because HeroUI/framer-motion inject
+runtime inline styles with no nonce path; inline styles cannot execute
+script. Nonce CSP forces dynamic rendering of HTML pages. Other headers
+(`X-Frame-Options: DENY`, HSTS, nosniff, Referrer-Policy,
+Permissions-Policy, `no-store` on `/api/*`) come from middleware /
+`next.config.js`. Do not add a static CSP in `next.config.js`.
 CI (`.github/workflows/ci.yml`) runs gitleaks secret scanning + `npm audit`.
 
 ## Reporting

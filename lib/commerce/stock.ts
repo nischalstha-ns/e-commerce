@@ -140,7 +140,8 @@ export function availableToPromise(
 
 export type StockMovementType =
   | 'sale' | 'purchase' | 'return' | 'damage' | 'count_adjustment'
-  | 'reservation' | 'reservation_release' | 'manual_adjustment' | 'exchange';
+  | 'reservation' | 'reservation_release' | 'manual_adjustment' | 'exchange'
+  | 'transfer_out' | 'transfer_in';
 
 export interface StockMovement {
   productId: string;
@@ -154,6 +155,9 @@ export interface StockMovement {
   actor: string;
   orderId?: string;
   purchaseId?: string;
+  /** Branch allocation movements (transfer_out/in). */
+  branchId?: string;
+  transferId?: string;
   unitCost?: number;
   createdAt: string;
 }

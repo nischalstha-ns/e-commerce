@@ -3,12 +3,15 @@
 import Link from "next/link";
 import StorefrontInfoPage, { InfoSection } from "../components/StorefrontInfoPage.jsx";
 import { formatRs, useShopSettings, whatsappLink } from "@/lib/storefront";
+import { useModules } from "@/lib/cms/useStorefrontCms";
 
 export default function AboutPage() {
   const { settings } = useShopSettings();
-  const whatsapp = whatsappLink(settings, `Namaste ${settings.shopName}`);
+  const { modules } = useModules();
+  const whatsapp = modules.whatsapp ? whatsappLink(settings, `Namaste ${settings.shopName}`) : null;
   return (
     <StorefrontInfoPage
+      cmsSlug="about"
       title={`About ${settings.shopName}`}
       intro={
         settings.description ||

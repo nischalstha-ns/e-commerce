@@ -79,18 +79,28 @@ export function rollbackTheme(current: any) {
 export interface MenuLink { id: string; label: string; url: string; visible: boolean }
 export interface Menus { header: MenuLink[]; footer: MenuLink[] }
 
+// Fallback when settings/menus is missing: the storefront's real routes
+// (mirrors the previous hard-coded header/footer, so no nav regression).
 export const DEFAULT_MENUS: Menus = {
   header: [
-    { id: "h-home", label: "Home", url: "/", visible: true },
-    { id: "h-shop", label: "Shop", url: "/products", visible: true },
+    { id: "h-shop", label: "Shop", url: "/shop", visible: true },
+    { id: "h-new", label: "New Arrivals", url: "/shop?sort=newest", visible: true },
+    { id: "h-sale", label: "Sale", url: "/shop?sale=1", visible: true },
+    { id: "h-wishlist", label: "Wishlist", url: "/wishlist", visible: true },
+    { id: "h-track", label: "Track Order", url: "/track-order", visible: true },
     { id: "h-about", label: "About", url: "/about", visible: true },
     { id: "h-contact", label: "Contact", url: "/contact", visible: true },
   ],
   footer: [
+    { id: "f-shop", label: "Shop", url: "/shop", visible: true },
+    { id: "f-sale", label: "Sale", url: "/shop?sale=1", visible: true },
+    { id: "f-wishlist", label: "Wishlist", url: "/wishlist", visible: true },
+    { id: "f-track", label: "Track Order", url: "/track-order", visible: true },
+    { id: "f-about", label: "About Us", url: "/about", visible: true },
+    { id: "f-contact", label: "Contact", url: "/contact", visible: true },
+    { id: "f-help", label: "Help Center", url: "/help", visible: true },
     { id: "f-shipping", label: "Shipping & Delivery", url: "/shipping", visible: true },
     { id: "f-returns", label: "Returns & Exchange", url: "/returns", visible: true },
-    { id: "f-privacy", label: "Privacy Policy", url: "/privacy", visible: true },
-    { id: "f-terms", label: "Terms & Conditions", url: "/terms", visible: true },
   ],
 };
 

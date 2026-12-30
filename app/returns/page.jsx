@@ -3,15 +3,17 @@
 import Link from "next/link";
 import StorefrontInfoPage, { InfoSection } from "../components/StorefrontInfoPage.jsx";
 import { useShopSettings, whatsappLink } from "@/lib/storefront";
+import { useModules } from "@/lib/cms/useStorefrontCms";
 
 export default function ReturnsPage() {
   const { settings } = useShopSettings();
-  const whatsapp = whatsappLink(
-    settings,
-    `Namaste ${settings.shopName}, I need help with an exchange/return. My order number is: `
-  );
+  const { modules } = useModules();
+  const whatsapp = modules.whatsapp
+    ? whatsappLink(settings, `Namaste ${settings.shopName}, I need help with an exchange/return. My order number is: `)
+    : null;
   return (
     <StorefrontInfoPage
+      cmsSlug="returns"
       title="Returns & Exchange"
       intro="Wrong size, wrong colour, or a damaged item? Talk to the shop first — most issues are solved with a quick exchange."
     >

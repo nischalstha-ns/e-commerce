@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  bearerToken, getServerActor, revokeUserSessions, verifyIdTokenChecked,
+  bearerToken, getServerActor, mfaStepUpState, revokeUserSessions,
+  verifyIdTokenChecked,
 } from "@/lib/security/serverGuard";
+import { MFA_COOKIE, MFA_HINT_COOKIE } from "@/lib/security/mfa/crypto";
 
 // Session cookie + expiry/revocation (Phase 2).
 // POST   { }                -> verify ID token (checkRevoked) and set the
@@ -33,6 +35,36 @@ function clearSessionCookies(res: NextResponse) {
   };
   res.cookies.set(COOKIE, "", opts);
   res.cookies.set("__session", "", opts);
+  // MFA step-up never survives logout.
+  res.cookies.set(MFA_COOKIE, "", opts);
+  res.cookies.set(MFA_HINT_COOKIE, "", opts);
+}
+
+/**
+ * MFA step-up state for the login response. The client uses
+ * mfaRequired && !mfaVerified to prompt for a TOTP code right after
+ * login; guarded APIs enforce it regardless (serverGuard). The
+ * mfa-enrolled hint cookie lets middleware bounce /admin to that prompt.
+ * Best-effort here: an enrollment-lookup failure reports not-required
+ * (the API guard itself fails closed).
+ */
+async function mfaState(request: NextRequest) {
+  const actor = await getServerActor(request);
+  if (!actor) return { mfaRequired: false, mfaVerified: false };
+  try {
+    const state = await mfaStepUpState(request, actor);
+    return { mfaRequired: state.required, mfaVerified: state.verified };
+  } catch {
+    return { mfaRequired: false, mfaVerified: false };
+  }
+}
+
+function setMfaHintCookie(res: NextResponse, required: boolean) {
+  res.cookies.set(MFA_HINT_COOKIE, required ? "1" : "", {
+    httpOnly: true, sameSite: "lax", path: "/",
+    maxAge: required ? 12 * 60 * 60 : 0,
+    secure: process.env.NODE_ENV === "production",
+  });
 }
 
 async function logout(request: NextRequest) {
@@ -66,22 +98,27 @@ export async function POST(request: NextRequest) {
   if (!decoded) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const expiresAt = Number.isFinite(decoded.exp) ? Number(decoded.exp) : null;
+  const mfa = await mfaState(request);
   const res = NextResponse.json({
     ok: true,
     expiresAt: expiresAt ? new Date(expiresAt * 1000).toISOString() : null,
+    ...mfa,
   });
   setSessionCookie(res, token, expiresAt);
+  setMfaHintCookie(res, mfa.mfaRequired);
   return res;
 }
 
 export async function GET(request: NextRequest) {
   const actor = await getServerActor(request); // checkRevoked inside
   if (!actor) return NextResponse.json({ authenticated: false }, { status: 401 });
+  const mfa = await mfaState(request);
   return NextResponse.json({
     authenticated: true,
     uid: actor.uid,
     role: actor.role,
     expiresAt: actor.expiresAt ? new Date(actor.expiresAt * 1000).toISOString() : null,
+    ...mfa,
   });
 }
 

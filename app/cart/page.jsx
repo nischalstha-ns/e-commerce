@@ -19,11 +19,13 @@ import {
 } from "@/lib/storefront";
 import { Providers } from "../providers.jsx";
 import Header from "../components/Header.jsx";
+import { useModules } from "@/lib/cms/useStorefrontCms";
 
 function CartContent() {
   const router = useRouter();
   const { items, updateQuantity, updateVariant, removeItem, clearCart } = useCartStore();
   const { settings } = useShopSettings();
+  const { modules } = useModules();
   const [mounted, setMounted] = useState(false);
   const [coupon, setCoupon] = useState("");
 
@@ -49,11 +51,11 @@ function CartContent() {
     (sum, item) => sum + effectivePrice(item) * (Number(item.qty ?? item.quantity) || 0),
     0
   );
-  const delivery = deliveryFor(subtotal, settings);
+  const delivery = modules.delivery ? deliveryFor(subtotal, settings) : { fee: 0, threshold: 0, remainingForFree: 0, isFree: true };
   const total = subtotal + delivery.fee;
   const itemCount = items.reduce((s, i) => s + (Number(i.qty ?? i.quantity) || 0), 0);
 
-  const whatsappOrder = whatsappLink(
+  const whatsappOrder = modules.whatsapp ? whatsappLink(
     settings,
     [
       `Namaste ${settings.shopName}, I want to order:`,
@@ -65,7 +67,7 @@ function CartContent() {
       `Delivery: ${delivery.fee ? formatRs(delivery.fee) : "Free"}`,
       `Total: ${formatRs(total)}`,
     ].join("\n")
-  );
+  ) : null;
 
   const saveCoupon = () => {
     try {
@@ -306,6 +308,7 @@ function CartContent() {
                     </div>
                   )}
 
+                  {modules.coupons && (
                   <div className="flex gap-2 mb-5">
                     <input
                       value={coupon}
@@ -318,6 +321,7 @@ function CartContent() {
                       Apply
                     </Button>
                   </div>
+                  )}
 
                   <div className="space-y-3 mb-6">
                     <div className="flex justify-between text-gray-700 dark:text-gray-300">
@@ -325,7 +329,7 @@ function CartContent() {
                       <span>{formatRs(subtotal)}</span>
                     </div>
                     <div className="flex justify-between text-gray-700 dark:text-gray-300">
-                      <span>Delivery</span>
+                      <span>{modules.delivery ? "Delivery" : "Pickup"}</span>
                       <span className={delivery.fee ? "" : "text-green-600"}>
                         {delivery.fee ? formatRs(delivery.fee) : "Free"}
                       </span>
@@ -335,9 +339,11 @@ function CartContent() {
                         <span>Total</span>
                         <span>{formatRs(total)}</span>
                       </div>
-                      <p className="text-xs text-gray-400 mt-1">
-                        Coupon discount is calculated at checkout and shown in the confirmation.
-                      </p>
+                      {modules.coupons && (
+                        <p className="text-xs text-gray-400 mt-1">
+                          Coupon discount is calculated at checkout and shown in the confirmation.
+                        </p>
+                      )}
                     </div>
                   </div>
 

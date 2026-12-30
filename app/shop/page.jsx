@@ -13,6 +13,9 @@ import Header from "../components/Header.jsx";
 import ProductCard from "./components/ProductCard";
 import ShopHeader from "./components/ShopHeader";
 import ShopSidebar from "./components/ShopSidebar";
+import CompareTray from "../components/CompareTray";
+import RecentlyViewed from "../components/RecentlyViewed";
+import { isLiveProduct } from "@/lib/shop/discovery";
 
 const PAGE_SIZE = 24;
 const DEFAULT_FILTERS = {
@@ -58,7 +61,7 @@ function ShopContent() {
   const [mounted, setMounted] = useState(false);
   const firstUrlSync = useRef(true);
 
-  const { data: products, isLoading, refresh } = useProducts();
+  const { data: products, isLoading, refresh } = useProducts({ storefront: true });
   const { data: searchResults, isLoading: searchLoading } =
     useProductSearch(debouncedSearch);
   const { data: categories } = useCategories();
@@ -124,7 +127,7 @@ function ShopContent() {
   const filtered = useMemo(() => {
     const base = debouncedSearch ? searchResults : products;
     const list = (base || []).filter((product) => {
-      if (!product || (product.status && product.status !== "active")) return false;
+      if (!isLiveProduct(product)) return false;
       if (filters.category && product.categoryId !== filters.category) return false;
       if (filters.brand && product.brandId !== filters.brand) return false;
       if (filters.availability === "in-stock" && !(Number(product.stock) > 0)) return false;
@@ -343,7 +346,9 @@ function ShopContent() {
             )}
           </section>
         </main>
+        <RecentlyViewed />
       </div>
+      <CompareTray />
     </div>
   );
 }

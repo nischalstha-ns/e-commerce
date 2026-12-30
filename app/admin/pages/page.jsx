@@ -23,7 +23,7 @@ const STARTERS = [
 ];
 const slugify = (v) =>
   String(v || "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-const empty = { title: "", slug: "", content: "", status: "draft", seoTitle: "", seoDescription: "" };
+const empty = { title: "", slug: "", content: "", status: "draft", seoTitle: "", seoDescription: "", publishAt: "" };
 
 export default function PagesPage() {
   const [pages, setPages] = useState(null);
@@ -60,7 +60,12 @@ export default function PagesPage() {
 
   const openEdit = (p, starter) => {
     if (starter) setForm({ ...empty, title: starter[0], slug: starter[1], status: "published" });
-    else setForm(p ? { ...empty, ...p } : empty);
+    else setForm(p ? { ...empty, ...p,
+      publishAt: p.publishAt
+        ? new Date(typeof p.publishAt === "object" && p.publishAt.seconds
+            ? p.publishAt.seconds * 1000 : p.publishAt).toISOString().slice(0, 16)
+        : "",
+    } : empty);
     setEditing(p || null);
   };
 
@@ -72,9 +77,14 @@ export default function PagesPage() {
     if ((pages || []).some((p) => p.slug === slug && p.id !== editing?.id)) {
       return toast.error(`Slug /${slug} is already used`);
     }
+    const publishAt = form.publishAt ? new Date(form.publishAt) : null;
+    if (publishAt && Number.isNaN(publishAt.getTime()))
+      return toast.error("Invalid publish date/time");
     const data = {
       title: form.title.trim(), slug, content: form.content,
       status: form.status === "published" ? "published" : "draft",
+      // Scheduled publishing: future publishAt hides page on storefront.
+      publishAt: publishAt ? publishAt.toISOString() : null,
       seoTitle: form.seoTitle.trim(), seoDescription: form.seoDescription.trim(),
       updatedAt: serverTimestamp(),
     };
@@ -151,6 +161,8 @@ export default function PagesPage() {
                     <span className={`px-2.5 py-0.5 text-xs font-medium rounded-full ${
                       p.status === "published" ? "bg-green-100 text-green-800" : "bg-yellow-100 text-yellow-800"}`}>
                       {p.status || "draft"}
+                      {p.publishAt && new Date(typeof p.publishAt === "object" && p.publishAt.seconds ? p.publishAt.seconds * 1000 : p.publishAt).getTime() > Date.now()
+                        ? " · scheduled" : ""}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-gray-600 dark:text-gray-300">{fmtDate(p.updatedAt || p.timestampCreate)}</td>
@@ -220,6 +232,12 @@ export default function PagesPage() {
                 <div>
                   <label className={labelCls}>SEO title</label>
                   <input className={inputCls} value={form.seoTitle} onChange={(e) => set("seoTitle", e.target.value)} />
+                </div>
+                <div>
+                  <label className={labelCls}>Publish at (schedule, optional)</label>
+                  <input type="datetime-local" className={inputCls} value={form.publishAt || ""}
+                    onChange={(e) => set("publishAt", e.target.value)} />
+                  <p className="text-xs text-gray-500 mt-1">Future date = hidden until then.</p>
                 </div>
                 <div>
                   <label className={labelCls}>Status</label>

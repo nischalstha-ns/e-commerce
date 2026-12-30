@@ -65,3 +65,21 @@ restore against production, visual/device rendering, CI execution.
 5. Push `.github/workflows/ci.yml` separately with workflow-scope token.
 6. Test live: guest COD, QR order, Stripe test webhook, admin finance/
    CMS save, backup export download.
+
+## Advanced completion (2026-12-30, master 6fab6f4 follow-up)
+- CMS storefront consumption: published sections/menus/module gates wired
+  storefront + server orders/reviews gates; /pages/[slug]; info CMS override;
+  guest reviews pending moderation + verified purchase.
+- AI optional: provider abstraction (AI_API_KEY server-only) + rule fallback
+  description/smart search/recommendations/forecast/restock; suggestions only.
+- Admin MFA TOTP: enroll/verify/recovery hashed, encrypted secret, replay
+  guard, staff step-up 403 MFA_REQUIRED; fake 123456 modal removed.
+- CSP nonce strict-dynamic, script unsafe-inline removed (style remains).
+- Advanced: branches/warehouse transfer, loyalty earn/redeem, marketing
+  campaign queue (honest queued without provider), comparison, size chart,
+  zoom, recently viewed, back-in-stock, Nepali/English toggle, scheduled
+  publishing products/pages.
+- Recheck: tsc clean; Jest 11 suites 169/169; ESLint 0 errors;
+  next build PASS. NOT TESTED live Firebase/Stripe/SMTP/WhatsApp/AI provider/
+  authenticator/device. Owner: deploy rules, MFA_ENCRYPTION_KEY, enable
+  Loyalty module, SMTP/WHATSAPP/AI env optional.

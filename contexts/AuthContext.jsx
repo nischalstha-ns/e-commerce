@@ -6,6 +6,7 @@ import { onAuthStateChanged, signOut as firebaseSignOut } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 import { useCartStore } from "@/lib/store/cartStore";
 import { syncCartToFirestore, clearCartInFirestore } from "@/lib/firestore/cart/write";
+import MfaStepUpModal from "@/app/components/MfaStepUpModal";
 
 const AuthContext = createContext({
   user: null,
@@ -20,6 +21,9 @@ export function AuthProvider({ children }) {
   const [userRole, setUserRole] = useState(null);
   const [tenantId, setTenantId] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
+  // MFA step-up: true when an MFA-enrolled staff login still needs a TOTP
+  // code (session route reports it; guarded APIs enforce it server-side).
+  const [mfaStepUpRequired, setMfaStepUpRequired] = useState(false);
 
   useEffect(() => {
     if (!auth) {
@@ -35,8 +39,11 @@ export function AuthProvider({ children }) {
         try {
           if (firebaseUser) {
             const token = await firebaseUser.getIdToken();
-            await fetch('/api/auth/session', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+            const sessionRes = await fetch('/api/auth/session', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+            const session = await sessionRes.json().catch(() => ({}));
+            setMfaStepUpRequired(Boolean(session.mfaRequired && !session.mfaVerified));
           } else {
+            setMfaStepUpRequired(false);
             await fetch('/api/auth/session', { method: 'DELETE' });
           }
         } catch {}
@@ -95,12 +102,19 @@ export function AuthProvider({ children }) {
       setUser(null);
       setUserRole(null);
       setTenantId(null);
+      setMfaStepUpRequired(false);
     }
   };
 
   return (
-    <AuthContext.Provider value={{ user, userRole, tenantId, isLoading, signOut }}>
+    <AuthContext.Provider value={{ user, userRole, tenantId, isLoading, signOut, mfaStepUpRequired }}>
       {children}
+      <MfaStepUpModal
+        isOpen={Boolean(user && mfaStepUpRequired)}
+        user={user}
+        onVerified={() => setMfaStepUpRequired(false)}
+        onSignOut={signOut}
+      />
     </AuthContext.Provider>
   );
 }
