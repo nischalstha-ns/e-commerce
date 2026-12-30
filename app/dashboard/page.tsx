@@ -5,7 +5,6 @@ import { Card, CardBody, CardHeader, CircularProgress, Chip } from '@heroui/reac
 import { ShoppingCart, Package, Calendar, Star, User } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import Header from '../components/Header.jsx';
-import RoleDebugger from '../components/RoleDebugger.jsx';
 
 const formatUserDate = (timestamp: string | undefined, format: 'short' | 'long' = 'long') => {
   if (!timestamp) return 'Recently';
@@ -239,12 +238,6 @@ function DashboardContent() {
           </Card>
         </div>
 
-        {/* Role Debugger - Development only */}
-        {process.env.NODE_ENV === 'development' && (
-          <div className="mt-8">
-            <RoleDebugger />
-          </div>
-        )}
       </main>
     </div>
   );

@@ -20,12 +20,17 @@ import {
 import { Providers } from "../providers.jsx";
 import Header from "../components/Header.jsx";
 import { useModules } from "@/lib/cms/useStorefrontCms";
+import { useProducts } from "@/lib/firestore/products/read";
+import { crossSellProducts } from "@/lib/shop/crossSell";
+import ProductCard from "../shop/components/ProductCard.jsx";
 
 function CartContent() {
   const router = useRouter();
   const { items, updateQuantity, updateVariant, removeItem, clearCart } = useCartStore();
   const { settings } = useShopSettings();
   const { modules } = useModules();
+  const { data: catalogue = [] } = useProducts({ storefront: true });
+  const crossSell = crossSellProducts(catalogue, items, 4);
   const [mounted, setMounted] = useState(false);
   const [coupon, setCoupon] = useState("");
 
@@ -375,6 +380,19 @@ function CartContent() {
               </Card>
             </div>
           </div>
+        )}
+
+        {items.length > 0 && crossSell.length > 0 && (
+          <section className="mt-12" aria-label="Complete your look">
+            <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-4">
+              Complete your look
+            </h2>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              {crossSell.map((product) => (
+                <ProductCard key={product.id} product={product} />
+              ))}
+            </div>
+          </section>
         )}
       </div>
     </div>

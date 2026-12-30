@@ -54,7 +54,7 @@ export default function TestAdminPage() {
                   You don&apos;t have admin access. Your role is: {userRole || 'unknown'}
                 </p>
                 <p className="text-red-600 text-sm mt-1">
-                  Use the Role Debugger on the dashboard to set yourself as admin.
+                  Roles are assigned by a super admin in Admin &gt; Users &amp; Roles.
                 </p>
               </div>
             )}

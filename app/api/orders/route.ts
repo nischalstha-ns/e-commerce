@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminDb, verifyRequestToken } from "@/lib/saas/firebase-admin";
 import { priceItems, placeOrderTransaction, normalizeNepalPhone, round2 } from "@/lib/saas/pricing";
-import { getShopSettings, computeDeliveryFee, QR_PAYMENT_METHODS, PAYMENT_METHODS, PaymentMethod } from "@/lib/shop/settings";
+import { getShopSettings, deliveryQuote, QR_PAYMENT_METHODS, PAYMENT_METHODS, PaymentMethod } from "@/lib/shop/settings";
+import { sanitizeCartSessionId } from "@/lib/shop/abandonedCart";
 import { validateCoupon, normalizeCouponCode } from "@/lib/shop/coupons";
 import {
   awardLoyaltyForDeliveredOrder, evaluateRedemption,
@@ -121,7 +122,12 @@ export async function POST(request: NextRequest) {
       loyaltyDiscount = redemption.discount;
       discount = round2(discount + loyaltyDiscount);
     }
-    const deliveryFee = computeDeliveryFee(subtotal - discount, settings);
+    // Shipping zone matched server-side from district/city; the client
+    // fee is a hint only. No zone match -> flat settings fee.
+    const quote = deliveryQuote(subtotal - discount, settings, {
+      district: customerInfo.district, city: customerInfo.city,
+    });
+    const deliveryFee = quote.fee;
     const total = round2(subtotal - discount + deliveryFee);
     const isQr = QR_PAYMENT_METHODS.includes(paymentMethod);
     const now = new Date().toISOString();
@@ -146,6 +152,7 @@ export async function POST(request: NextRequest) {
       guest: !uid,
       items: pricedItems,
       subtotal, discount, deliveryFee,
+      ...(quote.zone ? { shippingZone: { id: quote.zone.id, name: quote.zone.name, etaDays: quote.zone.etaDays } } : {}),
       ...(couponCode ? { couponCode, couponDiscount: round2(discount - loyaltyDiscount) } : {}),
       ...(loyaltyRedeemed ? { loyaltyRedeemed, loyaltyDiscount } : {}),
       total, totalAmount: total,
@@ -187,6 +194,14 @@ export async function POST(request: NextRequest) {
       await batch.commit();
     } catch (e: any) {
       console.error("stockMovements write failed for order", id, e?.message || e);
+    }
+
+    // Close the captured abandoned cart, if any (best-effort).
+    const cartSessionId = sanitizeCartSessionId(body.abandonedCartId);
+    if (cartSessionId) {
+      await db.collection("abandonedCarts").doc(cartSessionId)
+        .update({ status: "converted", convertedOrderId: id, updatedAt: new Date().toISOString() })
+        .catch(() => {});
     }
 
     return NextResponse.json({

@@ -4,6 +4,12 @@
 // Pure helpers here are unit-tested; getShopSettings is server-only
 // in practice (pass the Admin SDK db), but has no server imports.
 
+import {
+  normalizeShippingZones, quoteDelivery,
+  type ShippingLocation, type ShippingZone,
+} from "./shippingZones";
+
+export type { ShippingLocation, ShippingZone };
 export type PaymentMethod = "cod" | "esewa" | "fonepay" | "khalti" | "stripe";
 export const PAYMENT_METHODS: PaymentMethod[] = ["cod", "esewa", "fonepay", "khalti", "stripe"];
 /** QR/wallet methods the customer pays up-front and admin verifies manually. */
@@ -29,6 +35,8 @@ export interface ShopSettings {
   khaltiNumber: string;
   paymentDetails: string;
   enabledPaymentMethods: PaymentMethod[];
+  /** Delivery zones; empty = flat deliveryFee/freeDeliveryThreshold. */
+  shippingZones: ShippingZone[];
 }
 
 export const DEFAULT_SHOP_SETTINGS: ShopSettings = {
@@ -48,6 +56,7 @@ export const DEFAULT_SHOP_SETTINGS: ShopSettings = {
   khaltiNumber: "",
   paymentDetails: "",
   enabledPaymentMethods: [...PAYMENT_METHODS],
+  shippingZones: [],
 };
 
 const num = (v: any, fallback = 0) => {
@@ -79,15 +88,30 @@ export function normalizeShopSettings(raw: any): ShopSettings {
     paymentDetails: str(r.paymentDetails, 1000),
     // Never let a bad settings doc disable every way to pay.
     enabledPaymentMethods: enabled.length ? enabled : ["cod"],
+    shippingZones: normalizeShippingZones(r.shippingZones),
   };
 }
 
-/** Delivery charge for a (post-discount) subtotal. Pure. */
-export function computeDeliveryFee(subtotalAfterDiscount: number, settings: ShopSettings): number {
-  const subtotal = Number(subtotalAfterDiscount);
-  if (!Number.isFinite(subtotal) || subtotal <= 0) return 0;
-  if (settings.freeDeliveryThreshold > 0 && subtotal >= settings.freeDeliveryThreshold) return 0;
-  return Math.round(settings.deliveryFee * 100) / 100;
+/**
+ * Delivery charge for a (post-discount) subtotal. Pure. When the
+ * customer location matches a shipping zone, the zone fee/threshold
+ * replace the flat settings; otherwise the flat settings apply.
+ */
+export function computeDeliveryFee(
+  subtotalAfterDiscount: number,
+  settings: ShopSettings,
+  location?: ShippingLocation | null
+): number {
+  return quoteDelivery(subtotalAfterDiscount, settings, settings.shippingZones, location).fee;
+}
+
+/** Full delivery quote incl. matched zone (for order records). Pure. */
+export function deliveryQuote(
+  subtotalAfterDiscount: number,
+  settings: ShopSettings,
+  location?: ShippingLocation | null
+) {
+  return quoteDelivery(subtotalAfterDiscount, settings, settings.shippingZones, location);
 }
 
 /** Read settings/shop, falling back to legacy shops/* doc. Never throws. */

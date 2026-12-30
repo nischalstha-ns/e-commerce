@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createOrderCheckoutSession } from "@/lib/saas/stripe-real";
 import { getAdminDb, verifyRequestToken } from "@/lib/saas/firebase-admin";
 import { priceItems, normalizeNepalPhone, round2 } from "@/lib/saas/pricing";
-import { getShopSettings, computeDeliveryFee } from "@/lib/shop/settings";
+import { getShopSettings, deliveryQuote } from "@/lib/shop/settings";
+import { sanitizeCartSessionId } from "@/lib/shop/abandonedCart";
 import { validateCoupon, normalizeCouponCode } from "@/lib/shop/coupons";
 import {
   deductLoyaltyInTransaction, evaluateRedemption,
@@ -93,7 +94,10 @@ export async function POST(request: NextRequest) {
       loyaltyDiscount = redemption.discount;
       discount = round2(discount + loyaltyDiscount);
     }
-    const deliveryFee = computeDeliveryFee(subtotal - discount, settings);
+    const quote = deliveryQuote(subtotal - discount, settings, {
+      district: customerInfo?.district, city: customerInfo?.city,
+    });
+    const deliveryFee = quote.fee;
     const total = round2(subtotal - discount + deliveryFee);
 
     const now = new Date().toISOString();
@@ -107,6 +111,7 @@ export async function POST(request: NextRequest) {
     const ref = await db.collection("orders").add({
       userId: uid || null, guest: !uid, items: pricedItems,
       subtotal, discount, deliveryFee,
+      ...(quote.zone ? { shippingZone: { id: quote.zone.id, name: quote.zone.name, etaDays: quote.zone.etaDays } } : {}),
       ...(couponCode ? { couponCode, couponDiscount: round2(discount - loyaltyDiscount) } : {}),
       ...(loyaltyRedeemed ? { loyaltyRedeemed, loyaltyDiscount } : {}),
       total, totalAmount: total,
@@ -176,6 +181,12 @@ export async function POST(request: NextRequest) {
     }
     // Remember the session URL so an idempotent retry can return it.
     await ref.update({ checkoutUrl: url }).catch(() => {});
+    const cartSessionId = sanitizeCartSessionId(body.abandonedCartId);
+    if (cartSessionId) {
+      await db.collection("abandonedCarts").doc(cartSessionId)
+        .update({ status: "converted", convertedOrderId: ref.id, updatedAt: new Date().toISOString() })
+        .catch(() => {});
+    }
     return NextResponse.json({
       url, orderId: ref.id, id: ref.id,
       subtotal, discount, deliveryFee, total, paymentMethod: "stripe",

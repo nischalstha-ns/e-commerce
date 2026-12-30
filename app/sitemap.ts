@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { siteBaseUrl } from "@/lib/shop/settings";
 import { isLivePage, isLiveProduct } from "@/lib/shop/discovery";
+import { isLiveBlogPost } from "@/lib/shop/blog";
 
 export const revalidate = 3600;
 
@@ -12,6 +13,7 @@ const STATIC_PATHS: Array<[string, number, MetadataRoute.Sitemap[number]["change
   ["/shipping", 0.4, "monthly"],
   ["/returns", 0.4, "monthly"],
   ["/track-order", 0.3, "monthly"],
+  ["/blog", 0.6, "weekly"],
 ];
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
@@ -27,11 +29,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   try {
     const { getAdminDb } = await import("@/lib/saas/firebase-admin");
     const db = await getAdminDb();
-    const [products, categories, pages] = await Promise.all([
+    const [products, categories, pages, blogPosts] = await Promise.all([
       db.collection("products").where("status", "==", "active").limit(1000).get()
         .catch(() => db.collection("products").limit(1000).get()),
       db.collection("categories").limit(200).get().catch(() => null),
       db.collection("pages").where("status", "==", "published").limit(200).get().catch(() => null),
+      db.collection("blogPosts").where("status", "==", "published").limit(200).get().catch(() => null),
     ]);
     for (const doc of products.docs) {
       const p = doc.data();
@@ -59,6 +62,17 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         lastModified: doc.data().updatedAt?.toDate?.() || new Date(),
         changeFrequency: "monthly",
         priority: 0.5,
+      });
+    }
+    if (blogPosts) for (const doc of blogPosts.docs) {
+      if (!isLiveBlogPost(doc.data())) continue;
+      const slug = String(doc.data().slug || "").trim();
+      if (!/^[a-z0-9-]+$/.test(slug)) continue;
+      entries.push({
+        url: `${base}/blog/${slug}`,
+        lastModified: doc.data().updatedAt?.toDate?.() || new Date(),
+        changeFrequency: "monthly",
+        priority: 0.6,
       });
     }
   } catch { /* static entries only */ }

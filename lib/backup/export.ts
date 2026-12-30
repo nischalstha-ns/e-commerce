@@ -13,12 +13,17 @@ import { createHash } from "crypto";
  */
 
 export const BACKUP_FORMAT = "nfs-ecom-backup";
-export const BACKUP_VERSION = 1;
+// v2 adds productPrivate (cost/supplier field-split) + blogPosts.
+// v1 files (settings/products/orders only) still verify.
+export const BACKUP_VERSION = 2;
+export const BACKUP_LEGACY_COLLECTIONS = ["settings", "products", "orders"] as const;
 /** Hard bound per collection on export, so one request cannot stream the
  *  whole database. Larger shops export in slices / use Firestore PITR. */
 export const BACKUP_MAX_PER_COLLECTION = 1000;
 export const BACKUP_DEFAULT_PER_COLLECTION = 500;
-export const BACKUP_COLLECTIONS = ["settings", "products", "orders"] as const;
+export const BACKUP_COLLECTIONS = [
+  "settings", "products", "productPrivate", "orders", "blogPosts",
+] as const;
 export type BackupCollection = (typeof BACKUP_COLLECTIONS)[number];
 
 export type BackupDoc = Record<string, unknown> & { id: string };
@@ -109,7 +114,11 @@ export function verifyBackup(input: unknown): BackupVerification {
   }
   const b = input as Record<string, unknown>;
   if (b.format !== BACKUP_FORMAT) errors.push(`format must be "${BACKUP_FORMAT}"`);
-  if (b.version !== BACKUP_VERSION) errors.push(`version must be ${BACKUP_VERSION}`);
+  const fileVersion = b.version === 1 ? 1 : BACKUP_VERSION;
+  if (b.version !== 1 && b.version !== BACKUP_VERSION)
+    errors.push(`version must be 1 or ${BACKUP_VERSION}`);
+  const fileCollections: readonly string[] =
+    fileVersion === 1 ? BACKUP_LEGACY_COLLECTIONS : BACKUP_COLLECTIONS;
   if (typeof b.createdAt !== "string" || !Number.isFinite(Date.parse(b.createdAt))) {
     errors.push("createdAt must be an ISO date-time string");
   }
@@ -129,12 +138,12 @@ export function verifyBackup(input: unknown): BackupVerification {
       errors.push(`unknown collection "${name}" (allowed: ${BACKUP_COLLECTIONS.join(", ")})`);
     }
   }
-  for (const name of BACKUP_COLLECTIONS) {
+  for (const name of fileCollections) {
     const docs = collections[name] ?? [];
     if (!Array.isArray(docs)) {
       errors.push(`collections.${name} must be an array`);
       counts[name] = 0;
-      clean[name] = [];
+      clean[name as BackupCollection] = [];
       continue;
     }
     if (docs.length > BACKUP_MAX_PER_COLLECTION) {
@@ -157,14 +166,14 @@ export function verifyBackup(input: unknown): BackupVerification {
       seen.add(id);
     });
     counts[name] = docs.length;
-    clean[name] = docs as BackupDoc[];
+    clean[name as BackupCollection] = docs as BackupDoc[];
   }
 
   const claimed = b.counts;
   if (typeof claimed !== "object" || claimed === null || Array.isArray(claimed)) {
     errors.push("counts must be an object");
   } else {
-    for (const name of BACKUP_COLLECTIONS) {
+    for (const name of fileCollections) {
       if ((claimed as Record<string, unknown>)[name] !== counts[name]) {
         errors.push(
           `counts.${name} is ${String((claimed as Record<string, unknown>)[name])} but collections.${name} has ${counts[name]} docs`
@@ -174,7 +183,7 @@ export function verifyBackup(input: unknown): BackupVerification {
   }
 
   if (errors.length === 0) {
-    const expected = backupChecksum(BACKUP_VERSION, counts, clean);
+    const expected = backupChecksum(fileVersion, counts, clean);
     if (expected !== b.checksum) {
       errors.push("checksum mismatch: backup data was modified or corrupted");
     }

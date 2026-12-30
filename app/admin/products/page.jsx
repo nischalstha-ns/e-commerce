@@ -20,6 +20,7 @@ import LoadingSpinner from "@/app/components/LoadingSpinner";
 import ProductForm from "./components/ProductForm";
 import { CsvImportModal, BulkGridModal, BulkImagesModal, CSV_TEMPLATE_HEADERS } from "./components/BulkTools";
 import { fmtRs, downloadText, toCsv, inputCls } from "./components/shared";
+import { mergePrivateProductData } from "@/lib/shop/productPrivacy";
 
 const PAGE_SIZES = [12, 24, 48, 96];
 
@@ -59,7 +60,7 @@ function InlineNumber({ value, onSave, prefix }) {
 }
 
 export default function ProductsPage() {
-  const { userRole } = useAuth();
+  const { user, userRole } = useAuth();
   const searchParams = useSearchParams();
   const { data: categories = [] } = useCategories();
   const { data: brands = [] } = useBrands();
@@ -67,6 +68,8 @@ export default function ProductsPage() {
   // 100, which hid products 101+ from admin. Search/pagination are client-side
   // over the full catalogue.
   const [products, setProducts] = useState(null);
+  const [privateById, setPrivateById] = useState({});
+  const [migrating, setMigrating] = useState(false);
   const [search, setSearch] = useState(searchParams.get("search") || "");
   const [statusFilter, setStatusFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
@@ -99,10 +102,52 @@ export default function ProductsPage() {
     );
   }, []);
 
+  // costPrice/supplier live in staff-only productPrivate docs; merge
+  // them back for admin margin/supplier views (never on storefront).
+  useEffect(() => {
+    if (!db) return undefined;
+    return onSnapshot(
+      collection(db, "productPrivate"),
+      (snap) => setPrivateById(Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]))),
+      () => setPrivateById({})
+    );
+  }, []);
+
+  const mergedProducts = useMemo(
+    () => (products || []).map((p) => mergePrivateProductData(p, privateById[p.id])),
+    [products, privateById]
+  );
+  const legacyPrivateCount = useMemo(
+    () => (products || []).filter((p) =>
+      (p.costPrice !== undefined && p.costPrice !== null && p.costPrice !== "") ||
+      (p.supplier !== undefined && p.supplier !== null && p.supplier !== "")).length,
+    [products]
+  );
+
+  const runPrivateMigration = async () => {
+    if (!confirm(`Move cost price / supplier of ${legacyPrivateCount} product(s) into staff-only storage and remove them from the public product data?`)) return;
+    setMigrating(true);
+    try {
+      const token = user ? await user.getIdToken().catch(() => null) : null;
+      const res = await fetch("/api/products/migrate-private", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: "{}",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Migration failed (${res.status})`);
+      toast.success(`Migrated ${data.migrated} product(s); ${data.remaining} still legacy`);
+    } catch (err) {
+      toast.error(err.message || "Migration failed");
+    } finally {
+      setMigrating(false);
+    }
+  };
+
   useEffect(() => setPage(1), [search, statusFilter, categoryFilter, stockFilter, sort, pageSize]);
 
   const filtered = useMemo(() => {
-    let list = products || [];
+    let list = mergedProducts;
     if (statusFilter !== "all") list = list.filter((p) => (p.status || "active") === statusFilter);
     if (categoryFilter !== "all") list = list.filter((p) => p.categoryId === categoryFilter);
     if (stockFilter === "low") list = list.filter((p) => Number(p.stock) > 0 && Number(p.stock) <= 5);
@@ -122,7 +167,7 @@ export default function ProductsPage() {
     else if (sort === "stock-asc") sorted.sort((a, b) => (a.stock || 0) - (b.stock || 0));
     else if (sort === "name") sorted.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
     return sorted;
-  }, [products, search, statusFilter, categoryFilter, stockFilter, sort]);
+  }, [mergedProducts, search, statusFilter, categoryFilter, stockFilter, sort]);
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const pageItems = filtered.slice((page - 1) * pageSize, page * pageSize);
@@ -252,6 +297,19 @@ export default function ProductsPage() {
           </button>
         </div>
       </div>
+
+      {legacyPrivateCount > 0 && (
+        <div className="rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-4 py-3 flex flex-wrap items-center gap-3">
+          <p className="text-sm text-amber-900 dark:text-amber-100 flex-1 min-w-64">
+            {legacyPrivateCount} product(s) still store cost price / supplier in the public
+            product data. Move them to staff-only storage so customers cannot see your margin.
+          </p>
+          <button onClick={runPrivateMigration} disabled={migrating}
+            className="px-3 py-2 bg-amber-600 text-white rounded-lg text-sm font-medium disabled:opacity-50">
+            {migrating ? "Migrating…" : "Move to staff-only storage"}
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-3 items-center">
         <div className="relative flex-1 min-w-56">

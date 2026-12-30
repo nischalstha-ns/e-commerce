@@ -110,10 +110,48 @@ service cloud.firestore {
 
     // Catalogue: public read. Writes split by permission:
     // inventory staff create/update products, delete needs manager+.
+    // FIELD-SPLIT: costPrice/supplier must never be written to this
+    // world-readable doc — they live in productPrivate below. Creates
+    // may not carry them; updates may not add or change them (a legacy
+    // value may only stay untouched until the migration scrubs it, so
+    // stock updates on pre-split docs keep working).
     match /products/{productId} {
       allow read: if true;
+      allow create: if isInventoryStaff()
+        && !("costPrice" in request.resource.data)
+        && !("supplier" in request.resource.data);
+      // Scrubbing (field removed) is always allowed; keeping a legacy
+      // value untouched is allowed; adding/changing one is not.
+      allow update: if isInventoryStaff()
+        && (request.resource.data.get("costPrice", null) == null
+            || request.resource.data.get("costPrice", null)
+                 == resource.data.get("costPrice", null))
+        && (request.resource.data.get("supplier", null) == null
+            || request.resource.data.get("supplier", null)
+                 == resource.data.get("supplier", null));
+      allow delete: if isManager();
+    }
+    // Private product data (cost price, supplier): staff-only, keyed by
+    // the same id as products/{id}. Inventory staff write; finance may
+    // read for margin reporting; delete needs manager+.
+    match /productPrivate/{productId} {
+      allow read: if isInventoryStaff() || isFinanceStaff();
       allow create, update: if isInventoryStaff();
       allow delete: if isManager();
+    }
+    // Blog posts: public read of PUBLISHED posts only (storefront
+    // /blog), drafts manager-only. Public queries must constrain
+    // status == "published".
+    match /blogPosts/{postId} {
+      allow read: if ("status" in resource.data && resource.data.status == "published")
+        || isManager();
+      allow write: if isManager();
+    }
+    // Abandoned carts contain customer phone/email: captured and
+    // updated server-side only (/api/abandoned-cart); manager+ may read.
+    match /abandonedCarts/{cartId} {
+      allow read: if isManager();
+      allow create, update, delete: if false;
     }
     match /categories/{categoryId} {
       allow read: if true;

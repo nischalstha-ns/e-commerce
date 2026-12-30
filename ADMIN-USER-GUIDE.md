@@ -27,3 +27,22 @@ Sign in with an account whose `users/{uid}.role` is `admin` (or
 
 Role changes are admin/server actions only; customers cannot promote
 themselves. Live admin behaviour is **NOT TESTED** from this workspace.
+
+## Blog, abandoned carts, shipping zones, cost price privacy
+
+- **Blog** (Content > Blog): write posts, save as draft or publish
+  (optional publish date for scheduling). Published posts appear at
+  `/blog`. Content format: blank line = paragraph, `## ` = heading,
+  `- ` = bullet.
+- **Abandoned Carts** (Store > Abandoned Carts): shoppers who typed
+  their phone at checkout but did not order. Use WhatsApp/Call to
+  follow up, then Mark contacted / Mark recovered. Carts that order
+  move to "converted" automatically.
+- **Shipping zones** (Settings > Delivery): add zones by district
+  and/or city/area with their own fee, free-above amount and delivery
+  time. A matching zone replaces the flat delivery fee; districts `*`
+  means everywhere else. No zones = flat fee for everyone.
+- **Cost price / supplier** are staff-only: they are stored separately
+  from the public product data and never shown to customers. If the
+  Products page shows a yellow banner about old products, click
+  "Move to staff-only storage" once (repeat if it says some remain).

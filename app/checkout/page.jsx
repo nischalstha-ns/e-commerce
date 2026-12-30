@@ -87,7 +87,9 @@ export default function CheckoutPage() {
       ),
     [items]
   );
-  const delivery = gates.delivery ? deliveryFor(subtotal, settings) : { fee: 0, threshold: 0, remainingForFree: 0, isFree: true };
+  const delivery = gates.delivery
+    ? deliveryFor(subtotal, settings, { district: form.district, city: form.city })
+    : { fee: 0, threshold: 0, remainingForFree: 0, isFree: true, zone: null };
   const total = subtotal + delivery.fee;
   const availableMethods = PAYMENT_METHODS.filter(
     (m) =>
@@ -108,6 +110,47 @@ export default function CheckoutPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.enabledPaymentMethods, gates.cod]);
+
+  // Abandoned-cart capture: once a valid phone is typed, save the cart
+  // server-side (debounced) so the shop can follow up if the order is
+  // not placed. Placing the order marks it converted.
+  const [cartSessionId] = useState(() => {
+    try {
+      let id = localStorage.getItem("abandonedCartSession");
+      if (!id || !/^[A-Za-z0-9_-]{8,80}$/.test(id)) {
+        id = `cart_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+        localStorage.setItem("abandonedCartSession", id);
+      }
+      return id;
+    } catch {
+      return `cart_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+    }
+  });
+  useEffect(() => {
+    if (!items.length || !isValidNepalPhone(form.phone) || placed) return undefined;
+    const timer = setTimeout(() => {
+      fetch("/api/abandoned-cart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: cartSessionId,
+          name: form.name.trim(),
+          phone: normalizeNepalPhone(form.phone),
+          email: form.email.trim(),
+          district: form.district.trim(),
+          city: form.city.trim(),
+          items: items.map((i) => ({
+            productId: i.id, name: i.name, price: Number(i.price) || 0,
+            salePrice: hasSale(i) ? Number(i.salePrice) : null,
+            qty: Number(i.qty ?? i.quantity) || 1,
+            size: i.size || null, color: i.color || null,
+            variantSku: i.variantSku || null, imageURL: i.imageURL || i.image || null,
+          })),
+        }),
+      }).catch(() => {});
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [items, form.phone, form.name, form.email, form.district, form.city, cartSessionId, placed]);
 
   const set = (field) => (e) => {
     setForm((f) => ({ ...f, [field]: e.target.value }));
@@ -181,6 +224,7 @@ export default function CheckoutPage() {
           loyaltyPoints: gates.loyalty && Number(form.loyaltyPoints) > 0 ? Math.floor(Number(form.loyaltyPoints)) : undefined,
             loyaltyPoints: gates.loyalty && Number(form.loyaltyPoints) > 0 ? Math.floor(Number(form.loyaltyPoints)) : undefined,
             deliveryFee: delivery.fee,
+            abandonedCartId: cartSessionId,
           }),
         });
         const data = await response.json().catch(() => ({}));
@@ -206,6 +250,7 @@ export default function CheckoutPage() {
           couponCode: gates.coupons ? form.couponCode.trim().toUpperCase() || undefined : undefined,
           loyaltyPoints: gates.loyalty && Number(form.loyaltyPoints) > 0 ? Math.floor(Number(form.loyaltyPoints)) : undefined,
           deliveryFee: delivery.fee,
+          abandonedCartId: cartSessionId,
           subtotal,
           total,
         }),
@@ -645,6 +690,12 @@ export default function CheckoutPage() {
                     {delivery.fee ? formatRs(delivery.fee) : "Free"}
                   </span>
                 </div>
+                {delivery.zone && (
+                  <p className="text-xs text-gray-500">
+                    {delivery.zone.name}
+                    {delivery.zone.etaDays ? ` · delivery in ${delivery.zone.etaDays}` : ""}
+                  </p>
+                )}
                 {delivery.threshold > 0 && !delivery.isFree && (
                   <p className="text-xs text-gray-500">
                     Add {formatRs(delivery.remainingForFree)} more for free delivery.

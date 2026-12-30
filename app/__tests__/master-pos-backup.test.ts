@@ -174,7 +174,9 @@ describe("backup manifest + verify (dry-run restore validation)", () => {
   );
 
   test("builds counts + sha256 checksum and verifies clean", () => {
-    expect(backup.counts).toEqual({ settings: 1, products: 1, orders: 1 });
+    expect(backup.counts).toEqual({
+      settings: 1, products: 1, productPrivate: 0, orders: 1, blogPosts: 0,
+    });
     expect(backup.checksum).toMatch(/^[0-9a-f]{64}$/);
     const v = verifyBackup(JSON.parse(JSON.stringify(backup)));
     expect(v.ok).toBe(true);

@@ -62,6 +62,11 @@ export default function StorefrontFooter() {
                     <MenuLinkItem link={link} className="hover:text-white transition-colors" />
                   </li>
                 ))}
+                {!menus.footer.some((link) => link.url === "/blog") && (
+                  <li>
+                    <Link href="/blog" className="hover:text-white transition-colors">Blog</Link>
+                  </li>
+                )}
               </ul>
             </nav>
           )}

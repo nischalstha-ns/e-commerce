@@ -9,6 +9,7 @@ import {
   LogOut, BarChart3, Settings, Monitor, Home, FileText, Image as ImageIcon,
   TicketPercent, Database, ShieldCheck, History, MonitorSmartphone,
   Wallet, LayoutTemplate, Palette, Menu as MenuIcon, Blocks, Warehouse, Megaphone,
+  Newspaper, ShoppingBasket,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { signOut } from "firebase/auth";
@@ -53,6 +54,7 @@ export default function Sidebar() {
         { name: "Brands", link: "/admin/brands", icon: Layers },
         { name: "Collections", link: "/admin/collections", icon: Folder },
         { name: "Orders", link: "/admin/orders", icon: ShoppingCart, badge: counts.pendingOrders, badgeTitle: "Pending orders" },
+        { name: "Abandoned Carts", link: "/admin/abandoned-carts", icon: ShoppingBasket },
         { name: "Customers", link: "/admin/customers", icon: Users },
         { name: "Coupons", link: "/admin/coupons", icon: TicketPercent },
         { name: "Branches", link: "/admin/branches", icon: Warehouse },
@@ -65,6 +67,7 @@ export default function Sidebar() {
       title: "Content",
       items: [
         { name: "Pages", link: "/admin/pages", icon: FileText },
+        { name: "Blog", link: "/admin/blog", icon: Newspaper },
         { name: "Media", link: "/admin/media", icon: ImageIcon },
         { name: "Homepage", link: "/admin/homepage", icon: Home },
         { name: "Page Builder", link: "/admin/cms/page-builder", icon: LayoutTemplate },
@@ -104,8 +107,10 @@ export default function Sidebar() {
         { name: "Branches", link: "/admin/branches", icon: Warehouse },
         { name: "Campaigns", link: "/admin/campaigns", icon: Megaphone },
         { name: "POS", link: "/admin/pos", icon: MonitorSmartphone },
+        { name: "Abandoned Carts", link: "/admin/abandoned-carts", icon: ShoppingBasket },
         { name: "Media", link: "/admin/media", icon: ImageIcon },
         { name: "Pages", link: "/admin/pages", icon: FileText },
+        { name: "Blog", link: "/admin/blog", icon: Newspaper },
       ],
     },
   ];

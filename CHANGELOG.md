@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- Ecosystem transformation (2026-12-30, see
+  ECOSYSTEM-TRANSFORMATION-REPORT-2026-12-30.md): costPrice/supplier
+  field-split into staff-only `productPrivate` (+ migration endpoint
+  and Admin > Products banner), shipping zones (Settings editor,
+  server-matched at checkout), blog (Admin > Blog, `/blog`), abandoned
+  carts (checkout capture, Admin > Abandoned Carts), cart cross-sell,
+  backup v2 (+productPrivate/blogPosts, v1 still verifies),
+  RoleDebugger + setAdminRole disabled pending deletion.
 - POS stock sync: `POST/GET /api/pos/sync`, `GET /api/pos/status`
   (bearer `POS_SYNC_TOKEN`, idempotency dedupe, transactional stock deltas,
   conflict responses, `stockMovements` audit records). Pure logic in

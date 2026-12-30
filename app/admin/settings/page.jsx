@@ -11,6 +11,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { uploadAdminImage } from "@/lib/firestore/products/write";
 import LoadingSpinner from "@/app/components/LoadingSpinner";
 import { inputCls, labelCls, cardCls } from "../products/components/shared";
+import { normalizeShippingZones } from "@/lib/shop/shippingZones";
 
 /**
  * Store settings that drive the storefront. Saved to the public-read
@@ -25,6 +26,7 @@ const DEFAULTS = {
   email: "", phone: "", whatsapp: "", address: "", city: "",
   pan: "", openingHours: "",
   deliveryFee: 0, freeDeliveryThreshold: 0, deliveryNote: "", pickupEnabled: false,
+  shippingZones: [],
   codEnabled: true, paymentDetails: "",
   esewaId: "", esewaQrURL: "", fonepayId: "", fonepayQrURL: "", khaltiId: "", khaltiQrURL: "",
   esewaEnabled: true, fonepayEnabled: true, khaltiEnabled: true, stripeEnabled: false,
@@ -79,6 +81,26 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const zones = Array.isArray(form.shippingZones) ? form.shippingZones : [];
+  const setZone = (i, key, value) =>
+    setForm((f) => ({
+      ...f,
+      shippingZones: (f.shippingZones || []).map((z, idx) =>
+        idx === i ? { ...z, [key]: value } : z),
+    }));
+  const addZone = () =>
+    setForm((f) => ({
+      ...f,
+      shippingZones: [
+        ...(f.shippingZones || []),
+        { id: "", name: "", districts: "", cities: "", fee: 0, freeThreshold: 0, etaDays: "", active: true },
+      ],
+    }));
+  const removeZone = (i) =>
+    setForm((f) => ({
+      ...f,
+      shippingZones: (f.shippingZones || []).filter((_, idx) => idx !== i),
+    }));
 
   useEffect(() => {
     if (!db) {
@@ -103,6 +125,7 @@ export default function SettingsPage() {
             esewaId: merged.esewaId || merged.esewaNumber || "",
             fonepayId: merged.fonepayId || merged.fonepayNumber || "",
             khaltiId: merged.khaltiId || merged.khaltiNumber || "",
+            shippingZones: normalizeShippingZones(merged.shippingZones),
             codEnabled: merged.enabledPaymentMethods ? merged.enabledPaymentMethods.includes("cod") : merged.codEnabled !== false,
             esewaEnabled: merged.enabledPaymentMethods ? merged.enabledPaymentMethods.includes("esewa") : true,
             fonepayEnabled: merged.enabledPaymentMethods ? merged.enabledPaymentMethods.includes("fonepay") : true,
@@ -130,6 +153,7 @@ export default function SettingsPage() {
     const data = {
       ...form,
       shopName: form.shopName.trim(),
+      shippingZones: normalizeShippingZones(form.shippingZones),
       deliveryFee: Math.max(0, Number(form.deliveryFee) || 0),
       freeDeliveryThreshold: Math.max(0, Number(form.freeDeliveryThreshold) || 0),
       whatsapp: form.whatsapp || form.phone,
@@ -230,6 +254,75 @@ export default function SettingsPage() {
               <input type="checkbox" checked={Boolean(form.pickupEnabled)} onChange={(e) => set("pickupEnabled", e.target.checked)} />
               Allow shop pickup
             </label>
+            <div className="md:col-span-2 border-t border-gray-200 dark:border-gray-700 pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="font-semibold text-gray-900 dark:text-white">Shipping zones</h4>
+                <button type="button" onClick={addZone}
+                  className="px-3 py-1.5 bg-purple-600 text-white rounded-lg text-sm font-medium">
+                  + Add zone
+                </button>
+              </div>
+              <p className="text-xs text-gray-500 mt-1">
+                Optional. When a customer&apos;s city or district matches a zone, that zone&apos;s fee
+                replaces the flat fee above. Use districts <code>*</code> for an everywhere-else zone.
+                Example: Inside Valley — districts Kathmandu, Lalitpur, Bhaktapur — Rs. 100, free above Rs. 2,000.
+              </p>
+              {zones.length === 0 ? (
+                <p className="text-sm text-gray-500 mt-3">No zones — every order uses the flat delivery fee.</p>
+              ) : (
+                <div className="space-y-3 mt-3">
+                  {zones.map((zone, i) => (
+                    <div key={i} className="rounded-lg border border-gray-200 dark:border-gray-700 p-3 grid grid-cols-1 md:grid-cols-4 gap-3">
+                      <div>
+                        <label className={labelCls}>Zone name *</label>
+                        <input className={inputCls} value={zone.name || ""} placeholder="Inside Valley"
+                          onChange={(e) => setZone(i, "name", e.target.value)} />
+                      </div>
+                      <div>
+                        <label className={labelCls}>Districts (comma separated)</label>
+                        <input className={inputCls}
+                          value={Array.isArray(zone.districts) ? zone.districts.join(", ") : zone.districts || ""}
+                          placeholder="Kathmandu, Lalitpur, Bhaktapur"
+                          onChange={(e) => setZone(i, "districts", e.target.value)} />
+                      </div>
+                      <div>
+                        <label className={labelCls}>Cities / areas (comma separated)</label>
+                        <input className={inputCls}
+                          value={Array.isArray(zone.cities) ? zone.cities.join(", ") : zone.cities || ""}
+                          placeholder="Baneshwor, Thamel"
+                          onChange={(e) => setZone(i, "cities", e.target.value)} />
+                      </div>
+                      <div>
+                        <label className={labelCls}>Delivery time</label>
+                        <input className={inputCls} value={zone.etaDays || ""} placeholder="1–2 days"
+                          onChange={(e) => setZone(i, "etaDays", e.target.value)} />
+                      </div>
+                      <div>
+                        <label className={labelCls}>Fee (Rs.)</label>
+                        <input type="number" min="0" step="1" className={inputCls} value={zone.fee ?? 0}
+                          onChange={(e) => setZone(i, "fee", e.target.value)} />
+                      </div>
+                      <div>
+                        <label className={labelCls}>Free above (Rs., 0 = never)</label>
+                        <input type="number" min="0" step="1" className={inputCls} value={zone.freeThreshold ?? 0}
+                          onChange={(e) => setZone(i, "freeThreshold", e.target.value)} />
+                      </div>
+                      <label className="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-200 self-end pb-2">
+                        <input type="checkbox" checked={zone.active !== false}
+                          onChange={(e) => setZone(i, "active", e.target.checked)} />
+                        Active
+                      </label>
+                      <div className="self-end pb-1">
+                        <button type="button" onClick={() => removeZone(i)}
+                          className="px-3 py-2 bg-red-50 dark:bg-red-900/20 text-red-600 rounded-lg text-sm font-medium">
+                          Remove zone
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         ), "text-purple-600")}
 
