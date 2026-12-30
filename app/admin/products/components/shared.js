@@ -42,7 +42,8 @@ export function downloadText(filename, text, type = "text/csv;charset=utf-8") {
 
 export const csvCell = (v) => {
   const s = String(v ?? "");
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s; // formula-injection guard
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 export const toCsv = (rows) => rows.map((r) => r.map(csvCell).join(",")).join("\n");
 

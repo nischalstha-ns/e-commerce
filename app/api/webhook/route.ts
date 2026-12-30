@@ -10,6 +10,8 @@ import {
 
 export async function POST(request: NextRequest) {
   const payload = await request.text();
+  if (payload.length > 1024 * 1024)
+    return NextResponse.json({ error: "Payload too large" }, { status: 413 });
   const signature = request.headers.get("stripe-signature");
 
   if (!signature) {
@@ -21,7 +23,7 @@ export async function POST(request: NextRequest) {
     event = await constructWebhookEvent(payload, signature);
   } catch (err: any) {
     console.error("Webhook signature verification failed:", err.message);
-    return NextResponse.json({ error: `Webhook Error: ${err.message}` }, { status: 400 });
+    return NextResponse.json({ error: "Invalid webhook signature" }, { status: 400 });
   }
 
   // NOTE: webhooks run with no signed-in user, so the client Firestore SDK
@@ -147,27 +149,32 @@ export async function POST(request: NextRequest) {
             console.error("Webhook: order/amount verification failed",
               { orderId, reason: verification.reason || session.payment_status });
           }
-        } else {
-          // No order was created before checkout (e.g. direct Stripe flow):
-          // record the purchase so it isn't lost.
-          const lineItems = (session.metadata?.itemCount
-            ? []
-            : []) as never[];
-          await db.collection("orders").add({
-            userId: userId || null,
-            items: lineItems,
-            total: (session.amount_total || 0) / 100,
-            totalAmount: (session.amount_total || 0) / 100,
-            customerEmail: session.customer_email || "",
-            paymentMethod: "stripe",
-            paymentStatus: "paid",
-            paymentIntentId: session.payment_intent,
-            stripeSessionId: session.id,
-            status: "accepted",
-            timestampCreate: now,
-            updatedAt: now,
-          });
+        } else if (session.metadata?.tenantId) {
+          // SaaS subscription checkout: activate the tenant's paid plan.
+          // (Previously this fell through to creating a bogus paid order.)
+          // Only when Stripe says paid and the session customer matches
+          // the tenant's Stripe customer (when one is recorded).
+          const tenantRef = db.collection("tenants").doc(String(session.metadata.tenantId));
+          const tenantSnap = await tenantRef.get();
+          const tenant = tenantSnap.exists ? tenantSnap.data() : null;
+          const plan = String(session.metadata.plan || "");
+          const customerOk = !tenant?.stripeCustomerId ||
+            String(session.customer || "") === String(tenant.stripeCustomerId);
+          if (tenant && session.payment_status === "paid" && customerOk &&
+              ["basic", "pro", "enterprise"].includes(plan)) {
+            await tenantRef.update({
+              plan, status: "active", subscriptionStatus: "active",
+              ...(session.subscription ? { stripeSubscriptionId: String(session.subscription), subscriptionId: String(session.subscription) } : {}),
+              ...(session.customer ? { stripeCustomerId: String(session.customer) } : {}),
+              updatedAt: now,
+            });
+          } else {
+            console.error("Webhook: subscription checkout not activated",
+              { tenantId: session.metadata.tenantId, payment: session.payment_status });
+          }
         }
+        // Sessions with neither orderId nor tenantId are ignored: never
+        // invent a paid order from metadata alone.
 
         if (userId) {
           await db
@@ -203,14 +210,27 @@ export async function POST(request: NextRequest) {
         const subscription = event.data.object as any;
         const tenantId = subscription.metadata?.tenantId;
         if (tenantId) {
-          await db.collection("tenants").doc(tenantId).update({
-            subscriptionStatus: subscription.status,
-            subscriptionId: subscription.id,
-            currentPeriodEnd: new Date(
-              subscription.current_period_end * 1000
-            ).toISOString(),
-            updatedAt: now,
-          });
+          const ref = db.collection("tenants").doc(String(tenantId));
+          const snap = await ref.get();
+          const tenant = snap.exists ? snap.data() : null;
+          const matches = tenant && (
+            String(tenant.stripeCustomerId || "") === String(subscription.customer || "") ||
+            String(tenant.stripeSubscriptionId || tenant.subscriptionId || "") === String(subscription.id || ""));
+          if (matches) {
+            const plan = String(subscription.metadata?.plan || "");
+            const active = ["active", "trialing"].includes(subscription.status);
+            await ref.update({
+              subscriptionStatus: subscription.status,
+              subscriptionId: subscription.id,
+              stripeSubscriptionId: subscription.id,
+              ...(active && ["basic", "pro", "enterprise"].includes(plan)
+                ? { plan, status: "active" } : {}),
+              ...(Number.isFinite(subscription.current_period_end) ? {
+                currentPeriodEnd: new Date(subscription.current_period_end * 1000).toISOString(),
+              } : {}),
+              updatedAt: now,
+            });
+          }
         }
         break;
       }
@@ -219,9 +239,16 @@ export async function POST(request: NextRequest) {
         const subscription = event.data.object as any;
         const tenantId = subscription.metadata?.tenantId;
         if (tenantId) {
-          await db.collection("tenants").doc(tenantId).update({
+          const ref = db.collection("tenants").doc(String(tenantId));
+          const snap = await ref.get();
+          const tenant = snap.exists ? snap.data() : null;
+          const matches = tenant && (
+            String(tenant.stripeCustomerId || "") === String(subscription.customer || "") ||
+            String(tenant.stripeSubscriptionId || tenant.subscriptionId || "") === String(subscription.id || ""));
+          if (matches) await ref.update({
             subscriptionStatus: "cancelled",
             plan: "free",
+            status: "cancelled",
             updatedAt: now,
           });
         }

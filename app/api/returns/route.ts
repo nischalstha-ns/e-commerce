@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminDb, verifyRequestToken, getUserRole } from "@/lib/saas/firebase-admin";
+import { getAdminDb, verifyRequestToken } from "@/lib/saas/firebase-admin";
+import { requirePermission } from "@/lib/security/serverGuard";
 import { normalizeNepalPhone } from "@/lib/saas/pricing";
 import { rateLimit, clientIp, readCappedJson } from "@/lib/security/rateLimit";
 
@@ -52,11 +53,8 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
-  const uid = await verifyRequestToken(request).catch(() => null);
-  if (!uid) return NextResponse.json({ error: "Please sign in" }, { status: 401 });
-  const role = await getUserRole(uid);
-  if (!["admin", "shop"].includes(role))
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
+  const guard = await requirePermission(request, "returns:read");
+  if (guard.response) return guard.response;
   const db = await getAdminDb();
   const snap = await db.collection("returns").orderBy("timestampCreate", "desc").limit(100).get();
   return NextResponse.json({

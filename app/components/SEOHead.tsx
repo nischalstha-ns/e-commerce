@@ -1,4 +1,5 @@
 import Head from 'next/head';
+import { jsonLdScript } from '@/lib/shop/settings';
 
 interface SEOHeadProps {
   title?: string;
@@ -41,7 +42,7 @@ export default function SEOHead({
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify({
+          __html: jsonLdScript({
             "@context": "https://schema.org",
             "@type": "WebSite",
             "name": "E-Commerce Store",

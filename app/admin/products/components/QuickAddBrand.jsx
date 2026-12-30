@@ -22,46 +22,23 @@ export default function QuickAddBrand({ isOpen, onClose, onSuccess }) {
             return;
         }
 
-        // Check Cloudinary config
-        if (!process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || !process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET) {
-            toast.error("Cloudinary configuration missing");
-            return;
-        }
 
         setIsLoading(true);
         try {
             console.log('Uploading image to Cloudinary...');
             
-            const formData = new FormData();
-            formData.append('file', image);
-            formData.append('upload_preset', process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET);
-            formData.append('folder', 'brands');
-            
-            const response = await fetch(
-                `https://api.cloudinary.com/v1_1/${process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME}/image/upload`,
-                {
-                    method: 'POST',
-                    body: formData
-                }
-            );
-            
-            if (!response.ok) {
-                throw new Error(`Upload failed: ${response.status}`);
-            }
-            
-            const uploadResult = await response.json();
-            console.log('Upload result:', uploadResult);
+            const uploadResult = await uploadToCloudinary(image, { folder: 'brands' });
             
             console.log('Creating brand in Firestore...');
             const docRef = await addDoc(collection(db, "brands"), {
                 name: name.trim(),
-                imageURL: uploadResult.secure_url,
+                imageURL: uploadResult.url,
                 timestampCreate: serverTimestamp(),
                 timestampUpdate: serverTimestamp()
             });
             
             toast.success("Brand created successfully");
-            onSuccess({ id: docRef.id, imageURL: uploadResult.secure_url });
+            onSuccess({ id: docRef.id, imageURL: uploadResult.url });
             handleClose();
         } catch (error) {
             console.error('Brand creation error:', error);

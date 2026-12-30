@@ -64,7 +64,8 @@ export async function createOrderCheckoutSession(
 export async function createSubscriptionCheckoutSession(
   customerId: string,
   priceId: string,
-  tenantId: string
+  tenantId: string,
+  plan?: string
 ): Promise<string> {
   const stripe = getStripe();
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
@@ -75,7 +76,8 @@ export async function createSubscriptionCheckoutSession(
     mode: 'subscription',
     success_url: `${appUrl}/billing?success=true`,
     cancel_url: `${appUrl}/billing?canceled=true`,
-    metadata: { tenantId },
+    metadata: { tenantId, ...(plan ? { plan } : {}) },
+    subscription_data: { metadata: { tenantId, ...(plan ? { plan } : {}) } },
   });
 
   if (!session.url) throw new Error('Failed to create Stripe subscription session');

@@ -56,6 +56,15 @@ service cloud.firestore {
     // enrollment + encrypted secret live in mfaSecrets, below). Clients
     // may keep the existing values in a profile update but never change
     // them — otherwise the profile UI could claim 2FA is on/off falsely.
+    // tenantId/shopId are server-assigned linkage: if clients could set
+    // them, a customer could point their account at another tenant/shop
+    // (billing IDOR chain, shops/{id} write). Frozen for client writes.
+    function linkageUnchanged() {
+      return request.resource.data.get("tenantId", null)
+               == resource.data.get("tenantId", null)
+        && request.resource.data.get("shopId", null)
+               == resource.data.get("shopId", null);
+    }
     function mfaMirrorUnchanged() {
       return request.resource.data.get("twoFactorAuth", null)
                == resource.data.get("twoFactorAuth", null)
@@ -71,18 +80,20 @@ service cloud.firestore {
         && (!("role" in request.resource.data) || request.resource.data.role == "customer")
         && !("twoFactorAuth" in request.resource.data)
         && !("twoFactorEnabled" in request.resource.data)
-        && !("loyaltyPoints" in request.resource.data);
+        && !("loyaltyPoints" in request.resource.data)
+        && !("tenantId" in request.resource.data)
+        && !("shopId" in request.resource.data);
       allow update: if signedIn() && request.auth.uid == userId
         && request.resource.data.role == resource.data.role
         && request.resource.data.get("loyaltyPoints", 0)
              == resource.data.get("loyaltyPoints", 0)
-        && mfaMirrorUnchanged();
+        && mfaMirrorUnchanged() && linkageUnchanged();
       // Shop admin profile edits, role + MFA mirror fields frozen.
       allow update: if isShopAdmin() && !isSuperAdmin()
         && request.resource.data.role == resource.data.role
         && request.resource.data.get("loyaltyPoints", 0)
              == resource.data.get("loyaltyPoints", 0)
-        && mfaMirrorUnchanged();
+        && mfaMirrorUnchanged() && linkageUnchanged();
       // Full write incl. role assignment: super_admin only.
       allow create, update, delete: if isSuperAdmin();
     }
@@ -142,7 +153,12 @@ service cloud.firestore {
       allow write: if isShopAdmin();
     }
     match /settings/{settingId} {
-      allow read: if true;
+      // Only storefront-consumed docs are public; anything else an admin
+      // saves under settings/ (e.g. dashboard layout) is staff-only, so a
+      // future settings doc cannot silently become world-readable.
+      allow read: if settingId in ["shop", "store", "general", "main",
+                                   "homepage", "menus", "modules", "theme"]
+        || isStaff();
       allow write: if isShopAdmin();
     }
     match /shop/{docId} {
@@ -150,10 +166,12 @@ service cloud.firestore {
       allow write: if isShopAdmin();
     }
 
-    // Coupons: public read (storefront offers / preview), manager+ write.
+    // Coupons: manager+ read/write (codes must not be enumerable).
     // Discount is always re-validated server-side at order time.
     match /coupons/{couponId} {
-      allow read: if true;
+      // Codes are secrets until shared: public read let anyone enumerate
+      // every coupon. Validation is server-side (Admin SDK) at checkout.
+      allow read: if isManager();
       allow create, update: if isManager();
       allow delete: if isShopAdmin();
     }
@@ -165,7 +183,11 @@ service cloud.firestore {
     match /reviews/{reviewId} {
       allow read: if ("status" in resource.data && resource.data.status == "approved")
         || isOrderStaff();
-      allow create, update: if isOrderStaff();
+      allow create: if false; // POST /api/reviews only (starts pending)
+      allow update: if isOrderStaff()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(["status", "adminNote", "updatedAt"])
+        && request.resource.data.status in ["pending", "approved", "rejected"];
       allow delete: if isManager();
     }
 
@@ -174,7 +196,11 @@ service cloud.firestore {
     // phone/name. Order staff read and update status.
     match /returns/{returnId} {
       allow create: if false;
-      allow read, update: if isOrderStaff();
+      allow read: if isOrderStaff();
+      allow update: if isOrderStaff()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(["status", "adminNote", "updatedAt"])
+        && request.resource.data.status in ["pending", "approved", "rejected", "completed"];
       allow delete: if isShopAdmin();
     }
 
@@ -187,12 +213,26 @@ service cloud.firestore {
         && resource.data.userId == request.auth.uid;
       allow create: if false;
       allow read: if isOrderStaff() || isFinanceStaff();
-      allow update: if isOrderStaff();
+      // Staff fulfilment updates only: money/identity fields (total,
+      // items, userId, customerInfo) can never be rewritten client-side.
+      allow update: if isOrderStaff()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             "status", "paymentStatus", "trackingNumber", "carrier",
+             "estimatedDelivery", "paidAmount", "collectedBy",
+             "codFailureReason", "updatedAt"])
+        && request.resource.data.status in ["pending", "accepted", "processing",
+             "shipped", "delivered", "rejected", "cancelled", "returned", "refunded"]
+        && request.resource.data.paymentStatus in ["pending", "pending_verification",
+             "paid", "partially_refunded", "refunded", "failed"];
       allow delete: if isShopAdmin();
     }
 
     match /newsletter/{docId} {
-      allow create: if true;
+      allow create: if request.resource.data.keys().hasOnly(["email", "subscribedAt"])
+        && request.resource.data.email is string
+        && request.resource.data.email.size() >= 5
+        && request.resource.data.email.size() <= 254
+        && request.resource.data.email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
       allow read, update, delete: if isManager();
     }
 

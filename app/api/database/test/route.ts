@@ -1,24 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminDb, verifyRequestToken } from "@/lib/saas/firebase-admin";
+import { requireAdmin } from "@/lib/backup/admin-auth";
 
 // Admin-only provider check. Returns configured/reachable BOOLEANS only —
 // never keys, emails, project ids, or any secret value.
 export async function GET(request: NextRequest) {
-  const uid = await verifyRequestToken(request).catch(() => null);
-  if (!uid) return NextResponse.json({ error: "Please sign in" }, { status: 401 });
-  let role = "customer";
+  const auth = await requireAdmin(request);
+  if ("error" in auth) return auth.error;
   let firestoreReachable = false;
   try {
-    const db = await getAdminDb();
-    const snap = await db.collection("users").doc(uid).get();
-    role = String(snap.data()?.role || "customer");
-    if (["admin", "super_admin"].includes(role)) {
-      await db.collection("products").limit(1).get();
-      firestoreReachable = true;
-    }
+    await auth.db.collection("products").limit(1).get();
+    firestoreReachable = true;
   } catch { /* reported via booleans below */ }
-  if (!["admin", "super_admin"].includes(role))
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
 
   const configured = (...names: string[]) => names.every((n) => Boolean(process.env[n]));
   return NextResponse.json({
@@ -39,7 +31,7 @@ export async function GET(request: NextRequest) {
       },
       cloudinary: {
         configured: configured("NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME"),
-        uploadPresetConfigured: configured("NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET"),
+        serverUploadConfigured: configured("CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"),
       },
     },
   });

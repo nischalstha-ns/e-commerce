@@ -203,13 +203,28 @@ export function rateLimit(key: string, limit = 60, windowMs = 60000, now = Date.
   return memoryStore.hitSync(key, limit, windowMs, now).allowed;
 }
 
+const IP_RE = /^[0-9a-fA-F:.]{3,45}$/;
+/**
+ * Client IP for rate-limit keys. x-forwarded-for is only trusted behind a
+ * known proxy (Vercel sets VERCEL=1; otherwise set TRUST_PROXY=1) — on a
+ * direct Node server any client could spoof it and dodge rate limits.
+ */
 export function clientIp(headers: Headers): string {
-  return headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-    || headers.get('x-real-ip') || 'unknown';
+  const trustProxy = process.env.VERCEL === '1' || process.env.TRUST_PROXY === '1';
+  const candidates = trustProxy
+    ? [headers.get('x-forwarded-for')?.split(',')[0]?.trim(), headers.get('x-real-ip')]
+    : [headers.get('x-real-ip')];
+  for (const c of candidates) if (c && IP_RE.test(c)) return c;
+  return 'unknown';
 }
 
 export async function readCappedJson(request: Request, maxBytes = 8192) {
+  const declared = Number(request.headers.get('content-length') || 0);
+  if (declared > maxBytes) return null;
   const text = await request.text();
-  if (text.length > maxBytes) return null;
+  const bytes = typeof TextEncoder !== 'undefined'
+    ? new TextEncoder().encode(text).length
+    : unescape(encodeURIComponent(text)).length;
+  if (bytes > maxBytes) return null;
   try { return JSON.parse(text || '{}'); } catch { return null; }
 }

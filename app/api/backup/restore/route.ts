@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/backup/admin-auth";
 import { verifyBackup } from "@/lib/backup/export";
 import { cacheHeaders } from "@/lib/performance/pagination";
+import { readCappedJson } from "@/lib/security/rateLimit";
 
 /**
  * POST /api/backup/restore — DRY-RUN ONLY. Validates a backup file's
@@ -14,7 +15,7 @@ export async function POST(request: NextRequest) {
   const auth = await requireAdmin(request);
   if ("error" in auth) return auth.error;
 
-  const body = await request.json().catch(() => null);
+  const body = await readCappedJson(request, 10 * 1024 * 1024);
   if (body === null) {
     return NextResponse.json(
       { success: false, dryRun: true, errors: ["Body must be the backup JSON object"] },

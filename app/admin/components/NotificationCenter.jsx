@@ -21,8 +21,9 @@ export default function NotificationCenter() {
     };
 
     const handleNotificationClick = (notification) => {
-        if (notification.actionUrl) {
-            window.location.href = notification.actionUrl;
+        const url = notification.actionUrl;
+        if (typeof url === 'string' && url.startsWith('/') && !url.startsWith('//')) {
+            window.location.href = url;
         }
         markAsRead(notification.id);
     };

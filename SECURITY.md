@@ -62,3 +62,15 @@ CI (`.github/workflows/ci.yml`) runs gitleaks secret scanning + `npm audit`.
 Found a leak or exposed key? Rotate it first (Firebase/Stripe/Cloudinary
 consoles), then tell the owner. Do not paste secrets into issues or chat.
 Live security posture (deployed rules, key rotation) is **NOT TESTED** here.
+
+## Tenant / billing boundary (2026-12-30 audit)
+A SaaS tenant is not main-shop staff: `POST /api/tenants/create` never
+sets `users/{uid}.role` (legacy "shop" = shop_admin for the whole store)
+and starts every tenant on the free plan — the requested paid plan is
+activated only by the Stripe webhook after payment + customer match.
+One tenant per account; subdomain is the tenant doc id (atomic claim).
+Billing portal/cancel re-check `tenants/{id}.ownerId === uid` (the
+`users/{uid}.tenantId` pointer alone is never trusted, and Firestore
+rules freeze `tenantId`/`shopId` against client writes). Coupon codes
+are manager-read only in rules (validation is server-side); uploads go
+through `/api/upload` only — no unsigned Cloudinary preset anywhere.

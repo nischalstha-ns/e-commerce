@@ -22,9 +22,13 @@ export default function OnboardingPage() {
 
     setLoading(true);
     try {
+      const { auth } = await import('@/lib/firestore/firebase');
+      const token = auth?.currentUser ? await auth.currentUser.getIdToken() : null;
+      if (!token) throw new Error('Please sign in again');
+      const authHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
       const response = await fetch('/api/tenants/create', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           businessName: formData.businessName,
           subdomain: formData.subdomain,
@@ -42,7 +46,7 @@ export default function OnboardingPage() {
       
       const checkoutResponse = await fetch('/api/billing/checkout', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({ tenantId: tenant.id, plan: formData.plan })
       });
 
@@ -50,7 +54,7 @@ export default function OnboardingPage() {
       if (!checkoutResponse.ok || !url) {
         throw new Error("Could not start billing checkout. Please try again.");
       }
-      window.location.href = url;
+      window.location.href = /^https:\/\//.test(url) || url.startsWith('/') ? url : '/billing';
     } catch (error: any) {
       alert(error.message);
       setLoading(false);

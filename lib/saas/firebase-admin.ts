@@ -45,7 +45,7 @@ export async function verifyRequestToken(
   try {
     const app = await getAdminApp();
     const { getAuth } = await import("firebase-admin/auth");
-    const decoded = await getAuth(app).verifyIdToken(token);
+    const decoded = await getAuth(app).verifyIdToken(token, true); // checkRevoked
     return decoded.uid;
   } catch {
     return null;
@@ -57,8 +57,8 @@ export async function getUserRole(uid: string): Promise<string> {
   try {
     const db = await getAdminDb();
     const snap = await db.collection("users").doc(uid).get();
-    const role = snap.data()?.role;
-    return ["admin", "shop", "customer"].includes(role) ? role : "customer";
+    const { normalizeRole } = await import("@/lib/auth/permissions");
+    return normalizeRole(snap.data()?.role);
   } catch {
     return "customer";
   }

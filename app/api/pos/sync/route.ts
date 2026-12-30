@@ -12,6 +12,7 @@ import {
   type PosSyncItem,
 } from "@/lib/pos/sync";
 import { cacheHeaders } from "@/lib/performance/pagination";
+import { clientIp, rateLimitAsync, readCappedJson } from "@/lib/security/rateLimit";
 
 /**
  * POS stock sync — the ONLY write path for an external POS.
@@ -65,7 +66,9 @@ export async function POST(request: NextRequest) {
   const authError = authorised(request);
   if (authError) return authError;
 
-  const body = await request.json().catch(() => null);
+  if (!(await rateLimitAsync(`pos-sync:${clientIp(request.headers)}`, 120)))
+    return NextResponse.json({ error: "Too many requests" }, { status: 429, headers: NO_STORE });
+  const body = await readCappedJson(request, 65536);
   const validated = validatePosSyncPayload(body);
   if (!validated.ok) {
     return NextResponse.json(

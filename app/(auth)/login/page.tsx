@@ -70,7 +70,8 @@ function LoginForm() {
 
         // Honor ?redirect= when it's a safe same-origin path.
         const redirect = searchParams.get('redirect');
-        const safeRedirect = redirect && redirect.startsWith('/') && !redirect.startsWith('//')
+        const safeRedirect = redirect && redirect.startsWith('/') &&
+          !redirect.startsWith('//') && !/[\\\u0000-\u0020]/.test(redirect)
           ? redirect
           : null;
 

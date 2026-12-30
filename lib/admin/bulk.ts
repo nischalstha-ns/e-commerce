@@ -2,7 +2,8 @@
 
 export function csvCell(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s; // formula-injection guard
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 export function rowsToCsv(rows: unknown[][]): string {

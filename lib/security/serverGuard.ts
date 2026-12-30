@@ -108,9 +108,22 @@ export async function mfaStepUpState(
  * MFA management routes use requireAuth (not this guard) so an enrolled
  * admin can always reach the verify endpoint — no deadlock.
  */
+/** CSRF defence: cookie-authenticated mutations must be same-origin.
+ *  Bearer-token calls are not ambient credentials, so they skip this. */
+function csrfOriginOk(request: Request): boolean {
+  if (request.method === 'GET' || request.method === 'HEAD') return true;
+  if (request.headers.get('authorization')?.startsWith('Bearer ')) return true;
+  const origin = request.headers.get('origin');
+  if (!origin) return true; // non-browser client; SameSite=Lax still applies
+  try { return new URL(origin).host === request.headers.get('host'); }
+  catch { return false; }
+}
+
 export async function requirePermission(
   request: Request, permission: string,
 ): Promise<GuardResult> {
+  if (!csrfOriginOk(request))
+    return { response: NextResponse.json({ error: 'Invalid origin' }, { status: 403 }) };
   const actor = await getServerActor(request);
   if (!actor)
     return { response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
@@ -143,6 +156,8 @@ export async function requirePermission(
 
 /** Guard for any signed-in user (no specific permission). */
 export async function requireAuth(request: Request): Promise<GuardResult> {
+  if (!csrfOriginOk(request))
+    return { response: NextResponse.json({ error: 'Invalid origin' }, { status: 403 }) };
   const actor = await getServerActor(request);
   if (!actor)
     return { response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
